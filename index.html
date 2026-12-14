@@ -1,2161 +1,475 @@
-<!DOCTYPE html>
-<html lang="en" class="dark">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
-  <title>PROJECT PRIME | Mathematics Diagnostic & Practice Suite</title>
+/**
+ * ============================================================================
+ * PROJECT PRIME - Google Apps Script Backend (Code.gs)
+ * ============================================================================
+ * Handles:
+ *  - Automated Google Sheet creation & schema setup ('Scores' & 'Teachers')
+ *  - Student score logging, querying, and deletion (with question breakdowns)
+ *  - Teacher registration, SHA-256 authentication, profile editing & deletion
+ *  - Dual support for JSONP (external hosting) & google.script.run (native)
+ * ============================================================================
+ */
 
-  <!-- Tailwind CSS CDN -->
-  <script src="https://cdn.tailwindcss.com"></script>
-  <script>
-    tailwind.config = {
-      darkMode: 'class',
-      theme: {
-        extend: {
-          colors: {
-            navy: { 800: '#1e293b', 900: '#0f172a', 950: '#020617' },
-            gold: { 300: '#fcd34d', 400: '#fbbf24', 500: '#f59e0b', 600: '#d97706' }
-          },
-          fontFamily: {
-            sans: ['Inter', 'system-ui', 'sans-serif'],
-            mono: ['JetBrains Mono', 'monospace']
-          }
+const SHEET_NAMES = {
+  SCORES: 'Scores',
+  TEACHERS: 'Teachers'
+};
+
+/**
+ * Serves the web app if hosted directly inside Google Apps Script
+ */
+function doGet(e) {
+  const params = (e && e.parameter) ? e.parameter : {};
+  const action = params.action;
+
+  // If an API action is passed via query string, route to API handler
+  if (action) {
+    return handleApiRequest(params);
+  }
+
+  // Fallback HTML response if visited directly without parameters
+  return HtmlService.createHtmlOutput(
+    '<div style="font-family:sans-serif;padding:24px;">' +
+    '<h2>PROJECT PRIME Backend Active</h2>' +
+    '<p>This Web App endpoint is ready to receive requests from your PROJECT PRIME client.</p>' +
+    '</div>'
+  ).setTitle('PROJECT PRIME API');
+}
+
+/**
+ * Optional POST handler for standard fetch POST calls
+ */
+function doPost(e) {
+  let params = (e && e.parameter) ? Object.assign({}, e.parameter) : {};
+  if (e && e.postData && e.postData.contents) {
+    try {
+      const body = JSON.parse(e.postData.contents);
+      params = Object.assign(params, body);
+    } catch (err) {
+      // Ignore non-JSON body
+    }
+  }
+  return handleApiRequest(params);
+}
+
+/**
+ * Central API Router supporting both JSON and JSONP callbacks
+ */
+function handleApiRequest(params) {
+  const callback = params.callback;
+  let result = { status: 'error', message: 'Unknown action.' };
+
+  try {
+    const action = String(params.action || '').trim();
+
+    switch (action) {
+      case 'log':
+        result = recordScoreToSheet(params);
+        break;
+      case 'fetch':
+        result = fetchAuthorizedScores(params);
+        break;
+      case 'delete_score':
+        result = deleteStudentScore(params);
+        break;
+      case 'teacher_register':
+        result = registerTeacher(params);
+        break;
+      case 'teacher_login':
+        result = loginTeacher(params.username, params.password);
+        break;
+      case 'teacher_update':
+        result = updateTeacherProfile(params);
+        break;
+      case 'teacher_delete':
+        result = deleteTeacherAccount(params);
+        break;
+      default:
+        result = { status: 'error', message: 'Invalid action: ' + action };
+    }
+  } catch (err) {
+    result = { status: 'error', message: err.message || String(err) };
+  }
+
+  const jsonOutput = JSON.stringify(result);
+
+  // Return JSONP response if ?callback=... was provided by client
+  if (callback) {
+    const safeCallback = String(callback).replace(/[^a-zA-Z0-9_$]/g, '');
+    return ContentService
+      .createTextOutput(`${safeCallback}(${jsonOutput});`)
+      .setMimeType(ContentService.MimeType.JAVASCRIPT);
+  }
+
+  // Standard JSON response
+  return ContentService
+    .createTextOutput(jsonOutput)
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+/**
+ * Initializes and returns the required Google Sheets tabs with headers
+ */
+function getOrCreateSheets() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+
+  // 1. Scores Sheet
+  let scoresSheet = ss.getSheetByName(SHEET_NAMES.SCORES);
+  if (!scoresSheet) {
+    scoresSheet = ss.insertSheet(SHEET_NAMES.SCORES);
+    scoresSheet.appendRow([
+      'Timestamp',
+      'Student Name',
+      'Section',
+      'Class Code',
+      'Category',
+      'Submode',
+      'Config Details',
+      'Score',
+      'Total',
+      'Percentage',
+      'Mastery',
+      'Question Details'
+    ]);
+    scoresSheet.setFrozenRows(1);
+    scoresSheet.getRange('A1:L1').setFontWeight('bold').setBackground('#fef3c7');
+  }
+
+  // 2. Teachers Sheet
+  let teachersSheet = ss.getSheetByName(SHEET_NAMES.TEACHERS);
+  if (!teachersSheet) {
+    teachersSheet = ss.insertSheet(SHEET_NAMES.TEACHERS);
+    teachersSheet.appendRow([
+      'Username',
+      'Password Hash',
+      'Full Name',
+      'Class Code',
+      'Sections',
+      'Created At'
+    ]);
+    teachersSheet.setFrozenRows(1);
+    teachersSheet.getRange('A1:F1').setFontWeight('bold').setBackground('#fef3c7');
+  }
+
+  return { scoresSheet, teachersSheet };
+}
+
+/**
+ * Generates a SHA-256 hex digest for secure password storage
+ */
+function hashPassword(password) {
+  const rawHash = Utilities.computeDigest(
+    Utilities.DigestAlgorithm.SHA_256,
+    String(password || ''),
+    Utilities.Charset.UTF_8
+  );
+  return rawHash.map(byte => {
+    const v = (byte < 0) ? 256 + byte : byte;
+    return ('0' + v.toString(16)).slice(-2);
+  }).join('');
+}
+
+/**
+ * Validates teacher credentials against the 'Teachers' sheet
+ */
+function verifyTeacherCredentials(username, password) {
+  const cleanUser = String(username || '').trim().toUpperCase();
+  const passHash = hashPassword(password);
+  const { teachersSheet } = getOrCreateSheets();
+  const data = teachersSheet.getDataRange().getValues();
+
+  for (let i = 1; i < data.length; i++) {
+    const rowUser = String(data[i][0] || '').trim().toUpperCase();
+    const rowHash = String(data[i][1] || '').trim();
+    if (rowUser === cleanUser && rowHash === passHash) {
+      return {
+        rowIndex: i + 1,
+        teacher: {
+          username: rowUser,
+          fullName: String(data[i][2] || ''),
+          classCode: String(data[i][3] || rowUser).toUpperCase(),
+          sections: String(data[i][4] || '')
         }
-      }
-    };
-  </script>
-
-  <!-- Google Fonts & FontAwesome -->
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:wght@500;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
-
-  <style>
-    :root {
-      --sat: env(safe-area-inset-top, 0px);
-      --sab: env(safe-area-inset-bottom, 0px);
-      --sal: env(safe-area-inset-left, 0px);
-      --sar: env(safe-area-inset-right, 0px);
-    }
-    html, body {
-      min-height: 100vh;
-      min-height: 100dvh;
-      overflow-x: hidden;
-      touch-action: manipulation;
-    }
-    body {
-      background: radial-gradient(circle at top, #1e293b 0%, #0f172a 45%, #020617 100%);
-      color: #f8fafc;
-      padding-top: var(--sat);
-      padding-bottom: var(--sab);
-      padding-left: var(--sal);
-      padding-right: var(--sar);
-    }
-    .glass-panel {
-      background: rgba(15, 23, 42, 0.85);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
-      border: 1px solid rgba(251, 191, 36, 0.2);
-    }
-    .navy-btn {
-      background: rgba(30, 41, 59, 0.9);
-      border: 1px solid rgba(148, 163, 184, 0.25);
-      color: #e2e8f0;
-      transition: all 0.2s ease;
-    }
-    .navy-btn:hover, .navy-btn:active {
-      background: rgba(51, 65, 85, 0.95);
-      border-color: rgba(251, 191, 36, 0.5);
-      color: #fbbf24;
-    }
-    .gold-btn {
-      background: linear-gradient(135deg, #fbbf24 0%, #d97706 100%);
-      color: #020617;
-      border: 1px solid #fcd34d;
-      transition: all 0.2s ease;
-    }
-    .gold-btn:hover, .gold-btn:active {
-      filter: brightness(1.08);
-    }
-    @media print {
-      body * { visibility: hidden; }
-      #certificate-print-area, #certificate-print-area * { visibility: visible; }
-      #certificate-print-area {
-        position: fixed;
-        left: 0;
-        top: 0;
-        width: 100%;
-        background: #0f172a !important;
-        -webkit-print-color-adjust: exact;
-        print-color-adjust: exact;
-      }
-    }
-  </style>
-</head>
-<body class="flex flex-col min-h-[100dvh] selection:bg-gold-500 selection:text-navy-950">
-
-  <!-- TOP NAVIGATION HEADER -->
-  <header class="sticky top-0 z-30 glass-panel border-b border-gold-500/20 px-3 py-2.5 sm:px-4 sm:py-3 w-full">
-    <div class="max-w-6xl mx-auto flex items-center justify-between gap-2">
-      <div onclick="switchTab('home')" class="flex items-center gap-2 sm:gap-3 cursor-pointer group shrink-0">
-        <div class="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-gradient-to-br from-gold-400 to-gold-600 flex items-center justify-center text-navy-950 font-black text-base sm:text-xl shadow-lg shadow-gold-500/20 group-hover:scale-105 transition">
-          <i class="fa-solid fa-square-root-variable"></i>
-        </div>
-        <div>
-          <div class="flex items-center gap-1 sm:gap-2">
-            <h1 class="text-sm sm:text-base md:text-lg font-black tracking-tight text-white leading-tight">PROJECT <span class="text-gold-400">PRIME</span></h1>
-            <span class="hidden md:inline-block text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-              <span class="w-1 h-1 rounded-full bg-emerald-400 inline-block animate-pulse mr-1"></span>Sync
-            </span>
-          </div>
-          <p class="text-[10px] text-slate-400 hidden sm:block">Program for Remediation and Improvement in Mathematics Education</p>
-        </div>
-      </div>
-
-      <div class="flex items-center gap-1 sm:gap-2 overflow-x-auto">
-        <button onclick="switchTab('home')" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 navy-btn whitespace-nowrap">
-          <i class="fa-solid fa-house"></i>
-          <span class="hidden sm:inline">Home</span>
-        </button>
-
-        <button onclick="openTeacherAuthModal()" id="btn-nav-teacher" class="px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 bg-purple-900/50 border border-purple-500/40 text-purple-200 hover:bg-purple-800/60 transition whitespace-nowrap">
-          <i class="fa-solid fa-user-tie text-gold-400"></i>
-          <span id="nav-teacher-label">Portal</span>
-        </button>
-
-        <button onclick="switchTab('scores')" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 navy-btn whitespace-nowrap">
-          <i class="fa-solid fa-chart-simple text-gold-400"></i>
-          <span class="hidden sm:inline">Registry</span>
-        </button>
-
-        <button onclick="switchTab('guides')" class="px-2.5 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 navy-btn whitespace-nowrap">
-          <i class="fa-solid fa-book-open"></i>
-          <span class="hidden sm:inline">Guides</span>
-        </button>
-      </div>
-    </div>
-
-    <!-- Active Class Code Banner -->
-    <div id="classroom-banner" class="hidden mt-2 max-w-6xl mx-auto bg-gradient-to-r from-emerald-950/90 via-emerald-900/60 to-navy-900/90 border border-emerald-500/40 px-3 py-1.5 rounded-lg text-[11px] sm:text-xs text-emerald-300 flex items-center justify-between">
-      <div class="flex items-center gap-2 truncate">
-        <i class="fa-solid fa-school text-gold-400 shrink-0"></i>
-        <span class="truncate">Teacher: <strong id="banner-code-display" class="font-mono text-gold-300 font-bold"></strong></span>
-      </div>
-      <button onclick="clearActiveTeacherCode()" class="text-emerald-400 hover:text-red-400 text-xs underline font-semibold ml-2 shrink-0">Clear</button>
-    </div>
-  </header>
-
-  <!-- MAIN CONTENT CONTAINER -->
-  <main class="flex-grow max-w-6xl w-full mx-auto px-3 py-4 sm:px-4 sm:py-6">
-
-    <!-- 1. HOME VIEW (DOMAINS) -->
-    <section id="view-home" class="space-y-4 sm:space-y-6">
-      <div class="text-center space-y-1.5 py-2 sm:py-4">
-        <span class="inline-block px-2.5 py-0.5 rounded-full text-[10px] sm:text-xs font-bold uppercase tracking-widest bg-gold-500/10 text-gold-400 border border-gold-500/30">
-          Diagnostic & Practice Suite
-        </span>
-        <h2 class="text-xl sm:text-2xl md:text-3xl font-extrabold text-white">Choose a Mathematics Domain</h2>
-        <p class="text-slate-400 text-xs sm:text-sm max-w-xl mx-auto px-2">
-          Select a domain to begin drills. Fractions feature independent numerator/denominator digits and denominator ranges from 1 to 100.
-        </p>
-      </div>
-      <div id="categories-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4"></div>
-    </section>
-
-    <!-- 2. PRACTICE CONFIGURATION VIEW -->
-    <section id="view-config" class="hidden max-w-xl mx-auto space-y-4">
-      <div class="glass-panel p-4 sm:p-6 rounded-2xl shadow-xl space-y-4">
-        <div class="flex items-center justify-between border-b border-gold-500/20 pb-3">
-          <div>
-            <span id="config-domain-badge" class="text-[10px] font-bold text-gold-400 uppercase tracking-wider">Category</span>
-            <h3 id="config-domain-title" class="text-lg sm:text-xl font-bold text-white">Configure Practice</h3>
-          </div>
-          <button onclick="switchTab('home')" class="text-slate-400 hover:text-gold-400 text-xs font-semibold">
-            <i class="fa-solid fa-arrow-left mr-1"></i> Back
-          </button>
-        </div>
-
-        <div class="space-y-4">
-          <!-- Item Count -->
-          <div>
-            <label class="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-1.5">Number of Questions (5 to 100)</label>
-            <div class="flex items-center gap-3">
-              <input type="range" id="config-count-range" min="5" max="100" step="5" value="10" oninput="syncConfigCount(this.value)" class="flex-grow accent-gold-400 h-2 bg-navy-800 rounded-lg">
-              <input type="number" id="config-count-num" min="5" max="100" value="10" oninput="syncConfigCount(this.value)" class="w-14 bg-navy-900 border border-gold-500/30 rounded-lg py-1 px-1.5 text-center font-bold text-gold-400 text-sm">
-            </div>
-          </div>
-
-          <!-- NUMBER OF TERMS SELECTOR -->
-          <div id="config-terms-box" class="hidden">
-            <label class="block text-xs font-bold text-gold-300 uppercase tracking-wider mb-1">
-              <i class="fa-solid fa-list-ol mr-1"></i> Number of Terms (Operands)
-            </label>
-            <div class="grid grid-cols-4 gap-2">
-              <button type="button" id="btn-terms-2" onclick="setConfigTerms(2)" class="py-2 rounded-lg text-xs font-bold border transition gold-btn">2</button>
-              <button type="button" id="btn-terms-3" onclick="setConfigTerms(3)" class="py-2 rounded-lg text-xs font-bold border transition navy-btn">3</button>
-              <button type="button" id="btn-terms-4" onclick="setConfigTerms(4)" class="py-2 rounded-lg text-xs font-bold border transition navy-btn">4</button>
-              <button type="button" id="btn-terms-5" onclick="setConfigTerms(5)" class="py-2 rounded-lg text-xs font-bold border transition navy-btn">5</button>
-            </div>
-          </div>
-
-          <!-- ADVANCED FRACTIONS CONTROLS (Digits, Denominator 1-100, Type, Sign) -->
-          <div id="config-fractions-box" class="hidden space-y-3.5 p-3.5 bg-navy-950/70 rounded-xl border border-gold-500/30">
-            <div>
-              <label class="block text-xs font-bold text-gold-300 uppercase tracking-wider mb-1.5">
-                <i class="fa-solid fa-shapes mr-1"></i> Fraction Classification Form
-              </label>
-              <div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                <button type="button" id="btn-frac-similar" onclick="setConfigFractionType('similar')" class="py-1.5 px-2 rounded-lg text-xs font-bold border transition navy-btn text-center">Similar</button>
-                <button type="button" id="btn-frac-dissimilar" onclick="setConfigFractionType('dissimilar')" class="py-1.5 px-2 rounded-lg text-xs font-bold border transition gold-btn text-center">Dissimilar</button>
-                <button type="button" id="btn-frac-mixed" onclick="setConfigFractionType('mixed')" class="py-1.5 px-2 rounded-lg text-xs font-bold border transition navy-btn text-center">Mixed Numbers</button>
-                <button type="button" id="btn-frac-all" onclick="setConfigFractionType('all')" class="py-1.5 px-2 rounded-lg text-xs font-bold border transition navy-btn text-center">Mixed Types</button>
-              </div>
-            </div>
-
-            <!-- Numerator Digits Control -->
-            <div>
-              <div class="flex justify-between items-center mb-1">
-                <label class="text-xs font-bold text-slate-300 uppercase tracking-wider">Numerator Digits (1 to 4 Digits)</label>
-                <span id="num-digits-display" class="font-mono text-xs font-bold text-gold-400">1 Digit</span>
-              </div>
-              <div class="flex items-center gap-3">
-                <input type="range" id="config-num-digits-range" min="1" max="4" value="1" oninput="syncNumDigits(this.value)" class="flex-grow accent-gold-400 h-2 bg-navy-800 rounded-lg">
-                <input type="number" id="config-num-digits-num" min="1" max="4" value="1" oninput="syncNumDigits(this.value)" class="w-14 bg-navy-900 border border-gold-500/30 rounded-lg py-1 px-1.5 text-center font-bold text-gold-400 text-xs">
-              </div>
-            </div>
-
-            <!-- Denominator Digits Control -->
-            <div>
-              <div class="flex justify-between items-center mb-1">
-                <label class="text-xs font-bold text-slate-300 uppercase tracking-wider">Denominator Digits (1 to 4 Digits)</label>
-                <span id="den-digits-display" class="font-mono text-xs font-bold text-gold-400">1 Digit</span>
-              </div>
-              <div class="flex items-center gap-3">
-                <input type="range" id="config-den-digits-range" min="1" max="4" value="1" oninput="syncDenDigits(this.value)" class="flex-grow accent-gold-400 h-2 bg-navy-800 rounded-lg">
-                <input type="number" id="config-den-digits-num" min="1" max="4" value="1" oninput="syncDenDigits(this.value)" class="w-14 bg-navy-900 border border-gold-500/30 rounded-lg py-1 px-1.5 text-center font-bold text-gold-400 text-xs">
-              </div>
-            </div>
-
-            <!-- Denominator Bound Adjuster (1 to 100) -->
-            <div>
-              <div class="flex justify-between items-center mb-1">
-                <label class="text-xs font-bold text-gold-300 uppercase tracking-wider">Denominator Bound (1 to 100)</label>
-                <span id="den-max-display" class="font-mono text-xs font-bold text-gold-400">Max: 12</span>
-              </div>
-              <div class="flex items-center gap-3">
-                <input type="range" id="config-den-max-range" min="1" max="100" value="12" oninput="syncDenMax(this.value)" class="flex-grow accent-gold-400 h-2 bg-navy-800 rounded-lg">
-                <input type="number" id="config-den-max-num" min="1" max="100" value="12" oninput="syncDenMax(this.value)" class="w-14 bg-navy-900 border border-gold-500/30 rounded-lg py-1 px-1.5 text-center font-bold text-gold-400 text-xs">
-              </div>
-            </div>
-
-            <!-- Sign Mode -->
-            <div>
-              <label class="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-1">
-                Fraction Value Distribution
-              </label>
-              <div class="grid grid-cols-3 gap-1.5">
-                <button type="button" id="btn-fracsign-mixed" onclick="setConfigFractionSign('mixed')" class="py-1.5 px-2 rounded-lg text-xs font-bold border transition gold-btn text-center">Positive & Negative</button>
-                <button type="button" id="btn-fracsign-pos" onclick="setConfigFractionSign('pos')" class="py-1.5 px-2 rounded-lg text-xs font-bold border transition navy-btn text-center">Positive Only</button>
-                <button type="button" id="btn-fracsign-neg" onclick="setConfigFractionSign('neg')" class="py-1.5 px-2 rounded-lg text-xs font-bold border transition navy-btn text-center">Negative Only</button>
-              </div>
-            </div>
-          </div>
-
-          <!-- Table Focus -->
-          <div id="config-numberfield-box" class="hidden">
-            <label class="block text-xs font-bold text-gold-300 uppercase tracking-wider mb-1">
-              <i class="fa-solid fa-table-cells mr-1"></i> Number Field / Table Focus (1 to 12)
-            </label>
-            <select id="config-numberfield-select" onchange="appState.config.numberField = this.value" class="w-full bg-navy-900 border border-gold-500/40 rounded-xl p-2.5 text-xs font-semibold text-white outline-none">
-              <option value="none">Free Number Field (Use Digits Only)</option>
-              <option value="1">Table 1</option>
-              <option value="2">Table 2</option>
-              <option value="3">Table 3</option>
-              <option value="4">Table 4</option>
-              <option value="5">Table 5</option>
-              <option value="6">Table 6</option>
-              <option value="7">Table 7</option>
-              <option value="8">Table 8</option>
-              <option value="9">Table 9</option>
-              <option value="10">Table 10</option>
-              <option value="11">Table 11</option>
-              <option value="12">Table 12</option>
-              <option value="random">Random Mixed Drill</option>
-            </select>
-          </div>
-
-          <!-- Standard Digits (Whole, Integers, Decimals, GEMDAS) -->
-          <div id="config-digits-box">
-            <label class="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-1.5">Number of Digits (1 to 10)</label>
-            <div class="flex items-center gap-3">
-              <input type="range" id="config-digits-range" min="1" max="10" value="2" oninput="syncConfigDigits(this.value)" class="flex-grow accent-gold-400 h-2 bg-navy-800 rounded-lg">
-              <input type="number" id="config-digits-num" min="1" max="10" value="2" oninput="syncConfigDigits(this.value)" class="w-14 bg-navy-900 border border-gold-500/30 rounded-lg py-1 px-1.5 text-center font-bold text-gold-400 text-sm">
-            </div>
-          </div>
-
-          <!-- Regrouping -->
-          <div id="config-regrouping-box">
-            <label class="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-1.5">Regrouping (Carrying / Borrowing)</label>
-            <div class="grid grid-cols-2 gap-2">
-              <button type="button" id="btn-regroup-with" onclick="setConfigRegrouping('with')" class="p-2 rounded-lg text-xs font-bold border transition gold-btn">With Regrouping</button>
-              <button type="button" id="btn-regroup-without" onclick="setConfigRegrouping('without')" class="p-2 rounded-lg text-xs font-bold border transition navy-btn">Without Regrouping</button>
-            </div>
-          </div>
-
-          <!-- Integers -->
-          <div id="config-integers-box" class="hidden">
-            <label class="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-1.5">Sign Distribution Mode</label>
-            <div class="grid grid-cols-3 gap-1.5">
-              <button type="button" id="btn-int-mixed" onclick="setConfigIntegerMode('mixed')" class="p-2 rounded-lg text-xs font-bold border gold-btn">Mixed (+ / -)</button>
-              <button type="button" id="btn-int-both-neg" onclick="setConfigIntegerMode('both-neg')" class="p-2 rounded-lg text-xs font-bold border navy-btn">Both (-)</button>
-              <button type="button" id="btn-int-both-pos" onclick="setConfigIntegerMode('both-pos')" class="p-2 rounded-lg text-xs font-bold border navy-btn">Both (+)</button>
-            </div>
-          </div>
-
-          <!-- Operations Selection -->
-          <div id="config-operations-box">
-            <label class="block text-xs font-bold text-slate-300 uppercase tracking-wider mb-1">Operations Included</label>
-            <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
-              <label class="flex items-center gap-1.5 p-2 rounded-lg bg-navy-900 border border-gold-500/20 cursor-pointer">
-                <input type="checkbox" id="op-add" checked onchange="toggleOperation('+')" class="accent-gold-400 w-3.5 h-3.5">
-                <span class="text-xs font-bold">Add (+)</span>
-              </label>
-              <label class="flex items-center gap-1.5 p-2 rounded-lg bg-navy-900 border border-gold-500/20 cursor-pointer">
-                <input type="checkbox" id="op-sub" checked onchange="toggleOperation('-')" class="accent-gold-400 w-3.5 h-3.5">
-                <span class="text-xs font-bold">Sub (−)</span>
-              </label>
-              <label class="flex items-center gap-1.5 p-2 rounded-lg bg-navy-900 border border-gold-500/20 cursor-pointer">
-                <input type="checkbox" id="op-mul" checked onchange="toggleOperation('*')" class="accent-gold-400 w-3.5 h-3.5">
-                <span class="text-xs font-bold">Mul (×)</span>
-              </label>
-              <label class="flex items-center gap-1.5 p-2 rounded-lg bg-navy-900 border border-gold-500/20 cursor-pointer">
-                <input type="checkbox" id="op-div" checked onchange="toggleOperation('/')" class="accent-gold-400 w-3.5 h-3.5">
-                <span class="text-xs font-bold">Div (÷)</span>
-              </label>
-            </div>
-          </div>
-        </div>
-
-        <div class="pt-2 flex gap-2">
-          <button onclick="switchTab('home')" class="w-1/3 py-2.5 rounded-xl font-bold navy-btn text-xs">Cancel</button>
-          <button onclick="startQuizSession()" class="w-2/3 py-2.5 rounded-xl font-bold gold-btn text-xs flex items-center justify-center gap-1.5">
-            <span>Start Practice</span>
-            <i class="fa-solid fa-play text-[10px]"></i>
-          </button>
-        </div>
-      </div>
-    </section>
-
-    <!-- 3. COMPACT ZERO-SCROLL QUIZ VIEW -->
-    <section id="view-quiz" class="hidden flex flex-col justify-between max-w-xl mx-auto space-y-2.5">
-      <div class="glass-panel px-3 py-2 rounded-xl flex items-center justify-between text-xs">
-        <div class="flex items-center gap-1.5 truncate">
-          <span class="font-bold text-gold-400" id="quiz-progress-text">Q 1 of 10</span>
-          <span class="text-slate-400">|</span>
-          <span class="text-slate-300 font-semibold truncate" id="quiz-cat-name">Whole Numbers</span>
-        </div>
-        <div class="flex items-center gap-2 shrink-0">
-          <div class="flex items-center gap-1" id="quiz-chances-container"></div>
-          <span class="text-[11px] text-slate-400 font-mono" id="quiz-score-preview">Score: 0</span>
-        </div>
-      </div>
-
-      <div class="glass-panel p-4 sm:p-6 rounded-2xl text-center flex flex-col items-center justify-center min-h-[140px] shadow-2xl border-gold-500/30">
-        <div class="text-[10px] uppercase tracking-wider text-gold-400 font-bold mb-1" id="quiz-problem-submode">Solve Equation</div>
-        <div id="quiz-problem-display" class="font-mono text-2xl sm:text-3xl md:text-4xl font-black text-white tracking-wider my-2 break-all select-all">12 + 15 = ?</div>
-        <div id="quiz-problem-tip" class="text-[11px] text-slate-400 italic">Type your exact numeric answer below.</div>
-      </div>
-
-      <div id="quiz-feedback-box" class="hidden p-3 rounded-xl text-xs font-medium border transition-all duration-300"></div>
-
-      <div class="glass-panel p-3 rounded-2xl space-y-2">
-        <div class="flex gap-1.5">
-          <input type="text" id="quiz-answer-input" inputmode="text" autocomplete="off" autocorrect="off" spellcheck="false" placeholder="e.g., -5/6 or -1 1/2" onkeydown="handleQuizInputKeydown(event)" class="flex-grow bg-navy-900 border border-gold-500/40 focus:border-gold-400 rounded-xl px-3 py-2 text-base sm:text-lg font-bold font-mono text-gold-300 outline-none">
-          <button id="btn-check-answer" onclick="checkCurrentAnswer()" class="px-4 py-2 rounded-xl font-bold gold-btn text-xs sm:text-sm flex items-center gap-1 shrink-0">
-            <span>Check</span>
-            <i class="fa-solid fa-circle-check"></i>
-          </button>
-        </div>
-
-        <!-- Virtual Math Toolbar -->
-        <div class="grid grid-cols-4 sm:grid-cols-8 gap-1 pt-1">
-          <button type="button" onclick="insertToolbarSymbol('-')" class="p-1 rounded-lg navy-btn text-xs font-mono font-bold">(-)</button>
-          <button type="button" onclick="insertToolbarSymbol('/')" class="p-1 rounded-lg navy-btn text-xs font-mono font-bold">a/b</button>
-          <button type="button" onclick="insertToolbarSymbol(' ')" class="p-1 rounded-lg navy-btn text-xs font-mono font-bold">Space</button>
-          <button type="button" onclick="insertToolbarSymbol('√')" class="p-1 rounded-lg navy-btn text-xs font-mono font-bold">√(x)</button>
-          <button type="button" onclick="insertToolbarSymbol('∛')" class="p-1 rounded-lg navy-btn text-xs font-mono font-bold">³√(x)</button>
-          <button type="button" onclick="openExponentSuperscriptPrompt()" class="p-1 rounded-lg bg-gold-500/20 text-gold-300 border border-gold-500/40 text-xs font-bold">xⁿ</button>
-          <button type="button" onclick="insertToolbarSymbol('(')" class="p-1 rounded-lg navy-btn text-xs font-mono font-bold">(</button>
-          <button type="button" onclick="insertToolbarSymbol(')')" class="p-1 rounded-lg navy-btn text-xs font-mono font-bold">)</button>
-        </div>
-      </div>
-
-      <div class="text-center pt-1">
-        <button onclick="confirmExitQuiz()" class="text-[11px] text-slate-500 hover:text-red-400 font-semibold underline">Exit Session</button>
-      </div>
-    </section>
-
-    <!-- 4. RESULTS VIEW -->
-    <section id="view-results" class="hidden max-w-md mx-auto space-y-4">
-      <div class="glass-panel p-5 rounded-3xl shadow-2xl text-center space-y-4">
-        <div class="w-12 h-12 rounded-full bg-gold-500/20 text-gold-400 border border-gold-500/40 flex items-center justify-center text-2xl mx-auto">
-          <i class="fa-solid fa-award"></i>
-        </div>
-        <div>
-          <h3 class="text-xl font-extrabold text-white">Quiz Completed!</h3>
-          <p class="text-[11px] text-slate-400 mt-0.5">Confirm your student name to submit to your teacher.</p>
-        </div>
-
-        <div class="bg-navy-900/80 p-3 rounded-2xl border border-gold-500/30 flex items-center justify-around">
-          <div>
-            <div class="text-2xl font-black text-gold-400 font-mono" id="results-score-display">0 / 0</div>
-            <div class="text-[10px] text-slate-400 uppercase font-semibold">Score</div>
-          </div>
-          <div class="h-6 w-px bg-slate-700"></div>
-          <div>
-            <div class="text-2xl font-black text-emerald-400 font-mono" id="results-percentage-display">0%</div>
-            <div class="text-[10px] text-slate-400 uppercase font-semibold">Accuracy</div>
-          </div>
-          <div class="h-6 w-px bg-slate-700"></div>
-          <div>
-            <div class="text-xs font-bold text-gold-300 mt-1" id="results-mastery-display">Proficient</div>
-            <div class="text-[10px] text-slate-400 uppercase font-semibold">Rating</div>
-          </div>
-        </div>
-
-        <div class="space-y-3 text-left">
-          <div>
-            <label class="block text-[11px] font-bold text-slate-300 uppercase tracking-wider mb-1">Student Full Name <span class="text-red-400">*</span></label>
-            <input type="text" id="student-name-input" placeholder="e.g., Juan Dela Cruz" class="w-full bg-navy-900 border border-gold-500/40 rounded-xl p-2.5 text-xs font-semibold text-white outline-none">
-          </div>
-          <div class="grid grid-cols-2 gap-2">
-            <div>
-              <label class="block text-[10px] font-bold text-slate-300 uppercase tracking-wider mb-1">Grade & Section</label>
-              <input type="text" id="student-section-input" placeholder="e.g., 9-Einstein" class="w-full bg-navy-900 border border-gold-500/40 rounded-xl p-2 text-xs text-white outline-none">
-            </div>
-            <div>
-              <label class="block text-[10px] font-bold text-slate-300 uppercase tracking-wider mb-1">Teacher Code</label>
-              <input type="text" id="student-code-input" placeholder="e.g., REYES" class="w-full bg-navy-900 border border-gold-500/40 rounded-xl p-2 text-xs font-mono font-bold text-gold-300 uppercase outline-none">
-            </div>
-          </div>
-        </div>
-
-        <div id="results-sync-status" class="text-[11px] text-slate-400 flex items-center justify-center gap-1.5 py-1">
-          <i class="fa-solid fa-cloud text-sky-400"></i>
-          <span>Ready to record to gradebook</span>
-        </div>
-
-        <div class="flex gap-2 pt-1">
-          <button onclick="switchTab('home')" class="py-2.5 rounded-xl font-bold navy-btn text-xs w-1/2">Home</button>
-          <button onclick="triggerAutoSaveSubmission()" class="py-2.5 rounded-xl font-bold gold-btn text-xs w-1/2 flex items-center justify-center gap-1.5">
-            <span>Certificate</span>
-            <i class="fa-solid fa-check-double text-[10px]"></i>
-          </button>
-        </div>
-      </div>
-    </section>
-
-    <!-- 5. TEACHER REGISTRY & GRADEBOOK VIEW -->
-    <section id="view-scores" class="hidden space-y-4">
-      <div id="scores-locked-state" class="glass-panel p-6 sm:p-10 rounded-3xl text-center space-y-3 max-w-md mx-auto border border-gold-500/30">
-        <div class="w-12 h-12 rounded-full bg-amber-500/20 text-gold-400 border border-gold-500/40 flex items-center justify-center text-2xl mx-auto">
-          <i class="fa-solid fa-lock"></i>
-        </div>
-        <h3 class="text-lg font-black text-white">Teacher Portal Login Required</h3>
-        <p class="text-xs text-slate-300">
-          Student performance records are strictly confidential. Please log in to view student submissions.
-        </p>
-        <button onclick="openTeacherAuthModal()" class="px-5 py-2 rounded-xl font-bold gold-btn text-xs flex items-center gap-1.5 mx-auto">
-          <i class="fa-solid fa-arrow-right-to-bracket text-[10px]"></i>
-          <span>Log Into Teacher Portal</span>
-        </button>
-      </div>
-
-      <div id="scores-unlocked-state" class="hidden space-y-4">
-        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-gold-500/20 pb-3">
-          <div>
-            <span class="text-[10px] font-bold text-gold-400 uppercase tracking-wider">Teacher Ledger</span>
-            <h2 class="text-xl font-black text-white">Score Registry & Gradebook</h2>
-          </div>
-          <div class="flex items-center gap-2">
-            <button onclick="pullScoresFromCloud()" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-sky-900/40 border border-sky-500/40 text-sky-300 hover:bg-sky-800/60 flex items-center gap-1">
-              <i class="fa-solid fa-rotate text-sky-400" id="sync-spinner"></i>
-              <span>Refresh</span>
-            </button>
-            <button onclick="exportScoresToCSV()" class="px-3 py-1.5 rounded-xl text-xs font-bold gold-btn flex items-center gap-1">
-              <i class="fa-solid fa-file-excel"></i>
-              <span>CSV</span>
-            </button>
-          </div>
-        </div>
-
-        <div class="glass-panel p-3 rounded-2xl flex flex-col sm:flex-row items-center gap-2">
-          <div class="relative flex-grow w-full">
-            <i class="fa-solid fa-filter absolute left-3 top-2.5 text-slate-500 text-xs"></i>
-            <input type="text" id="filter-classcode" placeholder="Filter student or section..." oninput="renderScoresTable()" class="w-full bg-navy-900 border border-gold-500/30 rounded-xl pl-8 pr-3 py-1.5 text-xs font-mono text-gold-300 outline-none">
-          </div>
-          <div class="text-xs text-slate-400 font-mono whitespace-nowrap self-end sm:self-center">
-            Code: <strong id="filter-code-tag" class="text-gold-400"></strong>
-          </div>
-        </div>
-
-        <div class="glass-panel rounded-2xl overflow-hidden shadow-2xl">
-          <div class="overflow-x-auto w-full">
-            <table class="w-full text-left text-xs whitespace-nowrap">
-              <thead class="bg-navy-900 text-gold-400 uppercase font-bold text-[10px] tracking-wider border-b border-gold-500/20">
-                <tr>
-                  <th class="py-2.5 px-3">Date</th>
-                  <th class="py-2.5 px-3">Student</th>
-                  <th class="py-2.5 px-3">Section</th>
-                  <th class="py-2.5 px-3 text-center">Code</th>
-                  <th class="py-2.5 px-3">Category</th>
-                  <th class="py-2.5 px-3 text-center">Score</th>
-                  <th class="py-2.5 px-3 text-center">%</th>
-                  <th class="py-2.5 px-3 text-center">Rating</th>
-                </tr>
-              </thead>
-              <tbody id="scores-table-body" class="divide-y divide-slate-800"></tbody>
-            </table>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <!-- 6. STUDY GUIDES & TEACHER'S IMPLEMENTATION GUIDE VIEW -->
-    <section id="view-guides" class="hidden max-w-3xl mx-auto space-y-4">
-      <div class="border-b border-gold-500/20 pb-3 flex items-center justify-between">
-        <div>
-          <span class="text-[10px] font-bold text-gold-400 uppercase tracking-wider">Reference Center</span>
-          <h2 class="text-xl font-black text-white">Guidelines & Rulebooks</h2>
-        </div>
-        <button onclick="switchTab('home')" class="text-xs font-bold navy-btn px-2.5 py-1 rounded-lg">
-          <i class="fa-solid fa-arrow-left mr-1"></i> Home
-        </button>
-      </div>
-
-      <div class="flex gap-2 border-b border-slate-800 pb-2">
-        <button onclick="setGuideTab('teachers')" id="tab-btn-teachers-guide" class="px-3 py-1.5 rounded-xl text-xs font-bold transition gold-btn flex items-center gap-1.5">
-          <i class="fa-solid fa-chalkboard-user"></i>
-          <span>Teacher's Guide</span>
-        </button>
-        <button onclick="setGuideTab('math')" id="tab-btn-math-guide" class="px-3 py-1.5 rounded-xl text-xs font-bold transition navy-btn flex items-center gap-1.5">
-          <i class="fa-solid fa-square-root-variable"></i>
-          <span>Math Rules</span>
-        </button>
-      </div>
-
-      <div id="guides-teacher-view" class="space-y-3">
-        <div class="glass-panel p-4 rounded-2xl border border-gold-500/30 space-y-1.5">
-          <div class="flex items-center gap-2">
-            <span class="w-6 h-6 rounded-lg bg-gold-500/20 text-gold-300 font-mono font-black text-xs flex items-center justify-center border border-gold-500/40">1</span>
-            <h3 class="text-sm font-bold text-white">Simultaneous Multi-Device Access</h3>
-          </div>
-          <p class="text-xs text-slate-300 leading-relaxed pl-8">
-            You can log into your teacher profile across your laptop, desktop, and mobile tablet simultaneously. The system authenticates directly against your central spreadsheet on every device independently.
-          </p>
-        </div>
-
-        <div class="glass-panel p-4 rounded-2xl border border-gold-500/30 space-y-1.5">
-          <div class="flex items-center gap-2">
-            <span class="w-6 h-6 rounded-lg bg-gold-500/20 text-gold-300 font-mono font-black text-xs flex items-center justify-center border border-gold-500/40">2</span>
-            <h3 class="text-sm font-bold text-white">Fractions Digit Lengths & Range (1 to 100)</h3>
-          </div>
-          <p class="text-xs text-slate-300 leading-relaxed pl-8">
-            Configure numerator and denominator digits independently (1 to 4 digits), or adjust denominators between 1 and 100. Supports Similar, Dissimilar, and Mixed fractions with positive or negative values.
-          </p>
-        </div>
-      </div>
-
-      <div id="guides-math-view" class="hidden space-y-3">
-        <div id="guides-container" class="space-y-3"></div>
-      </div>
-    </section>
-
-  </main>
-
-  <!-- MODAL: TEACHER ACCOUNT & LINK GENERATOR PORTAL -->
-  <div id="modal-teacher-portal" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3">
-    <div class="glass-panel max-w-sm w-full p-5 rounded-2xl shadow-2xl space-y-3 border border-purple-500/40 max-h-[90dvh] overflow-y-auto">
-      <div class="flex items-center justify-between border-b border-slate-800 pb-2.5">
-        <div class="flex items-center gap-2">
-          <i class="fa-solid fa-user-tie text-gold-400"></i>
-          <h3 class="text-sm sm:text-base font-bold text-white" id="teacher-modal-title">Teacher Portal</h3>
-        </div>
-        <button onclick="closeTeacherAuthModal()" class="text-slate-400 hover:text-white"><i class="fa-solid fa-xmark"></i></button>
-      </div>
-
-      <div id="teacher-view-login" class="space-y-2.5">
-        <p class="text-[11px] text-slate-300">Log in to view student scores and generate shareable practice links.</p>
-        <div>
-          <label class="block text-[10px] font-bold text-slate-400 uppercase mb-1">Teacher Username / ID</label>
-          <input type="text" id="login-username" placeholder="e.g., REYES" class="w-full bg-navy-900 border border-gold-500/40 rounded-xl p-2 text-xs font-bold text-white uppercase outline-none">
-        </div>
-        <div>
-          <label class="block text-[10px] font-bold text-slate-400 uppercase mb-1">Password</label>
-          <input type="password" id="login-password" placeholder="••••••••" class="w-full bg-navy-900 border border-gold-500/40 rounded-xl p-2 text-xs text-white outline-none">
-        </div>
-        <button onclick="handleTeacherLogin()" id="btn-login" class="w-full py-2.5 rounded-xl font-bold gold-btn text-xs">Login to Account</button>
-        <div class="text-center pt-1.5">
-          <button onclick="toggleTeacherView('register')" class="text-[11px] text-gold-400 underline">Don't have an account? Register here</button>
-        </div>
-      </div>
-
-      <div id="teacher-view-register" class="hidden space-y-2.5">
-        <p class="text-[11px] text-slate-300">Create your teacher profile to generate automated student links.</p>
-        <div>
-          <label class="block text-[10px] font-bold text-slate-400 uppercase mb-1">Full Name</label>
-          <input type="text" id="reg-fullname" placeholder="e.g., Maria Reyes" class="w-full bg-navy-900 border border-gold-500/40 rounded-xl p-2 text-xs text-white outline-none">
-        </div>
-        <div>
-          <label class="block text-[10px] font-bold text-slate-400 uppercase mb-1">Teacher ID / Username</label>
-          <input type="text" id="reg-username" placeholder="e.g., REYES" class="w-full bg-navy-900 border border-gold-500/40 rounded-xl p-2 text-xs font-bold text-white uppercase outline-none">
-        </div>
-        <div>
-          <label class="block text-[10px] font-bold text-slate-400 uppercase mb-1">Base Class Code (Optional)</label>
-          <input type="text" id="reg-classcode" placeholder="e.g., REYES" class="w-full bg-navy-900 border border-gold-500/40 rounded-xl p-2 text-xs font-mono font-bold text-gold-300 uppercase outline-none">
-        </div>
-        <div>
-          <label class="block text-[10px] font-bold text-slate-400 uppercase mb-1">Password</label>
-          <input type="password" id="reg-password" placeholder="••••••••" class="w-full bg-navy-900 border border-gold-500/40 rounded-xl p-2 text-xs text-white outline-none">
-        </div>
-        <button onclick="handleTeacherRegister()" id="btn-register" class="w-full py-2.5 rounded-xl font-bold gold-btn text-xs">Create Account</button>
-        <div class="text-center pt-1.5">
-          <button onclick="toggleTeacherView('login')" class="text-[11px] text-gold-400 underline">Already registered? Log in</button>
-        </div>
-      </div>
-
-      <div id="teacher-view-dashboard" class="hidden space-y-3">
-        <div class="bg-navy-900/90 p-2.5 rounded-xl border border-gold-500/30 space-y-0.5">
-          <div class="text-[11px] text-slate-400">Teacher: <strong id="dash-teacher-name" class="text-white"></strong></div>
-          <div class="text-[11px] text-slate-400">Code: <strong id="dash-teacher-code" class="text-gold-300 font-mono"></strong></div>
-        </div>
-
-        <div class="space-y-1.5">
-          <label class="block text-[10px] font-bold text-slate-400 uppercase">Generate Student App Link</label>
-          <div class="flex items-center gap-1.5">
-            <input type="text" id="gen-section-subcode" placeholder="Section (e.g. 9A)" class="w-1/2 bg-navy-900 border border-gold-500/40 rounded-xl p-1.5 text-xs text-white uppercase outline-none">
-            <button onclick="generateCustomStudentLink()" class="w-1/2 py-1.5 rounded-xl font-bold gold-btn text-xs">Update</button>
-          </div>
-        </div>
-
-        <div class="space-y-1">
-          <div class="text-[10px] text-slate-400 font-bold">Your Shareable Student Link:</div>
-          <div class="flex items-center gap-1">
-            <input type="text" id="display-student-link" readonly class="w-full bg-navy-950 border border-slate-700 rounded-lg p-1.5 text-[10px] font-mono text-slate-300">
-            <button onclick="copyGeneratedLink()" id="btn-copy-link" class="px-2.5 py-1.5 rounded-lg text-xs font-bold gold-btn shrink-0">Copy</button>
-          </div>
-        </div>
-
-        <div class="pt-1 flex gap-2">
-          <button onclick="viewTeacherScores()" class="w-1/2 py-2 rounded-xl font-bold bg-sky-900/60 border border-sky-500/40 text-sky-200 text-xs">Gradebook</button>
-          <button onclick="handleTeacherLogout()" class="w-1/2 py-2 rounded-xl font-bold navy-btn text-xs text-red-400">Log Out</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
-  <!-- MODAL: CERTIFICATE -->
-  <div id="modal-certificate" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3">
-    <div class="max-w-lg w-full space-y-3">
-      <div id="certificate-print-area" class="glass-panel p-6 sm:p-8 rounded-3xl border-2 border-gold-400 text-center space-y-4 shadow-2xl relative overflow-hidden">
-        <div class="text-[10px] font-bold uppercase tracking-widest text-gold-400">PROJECT PRIME • Mastery Record</div>
-        <h2 class="text-xl sm:text-2xl font-black text-white uppercase tracking-wide">Certificate of Achievement</h2>
-        <p class="text-xs text-slate-300">This certifies that</p>
-        <div id="cert-student-name" class="text-xl sm:text-2xl font-extrabold text-gold-300 border-b border-gold-500/40 pb-1.5 inline-block px-4">Juan Dela Cruz</div>
-        <div id="cert-student-section" class="text-xs font-semibold text-slate-400">Grade 8 - Section</div>
-        <p class="text-xs text-slate-300 max-w-sm mx-auto">
-          has completed practice in <strong id="cert-category" class="text-white">Rational Fractions</strong> (<span id="cert-details" class="text-gold-300">Standard</span>).
-        </p>
-        <div class="grid grid-cols-3 gap-2 max-w-xs mx-auto bg-navy-900/90 p-2.5 rounded-2xl border border-gold-500/30">
-          <div>
-            <div id="cert-score" class="text-lg font-black text-gold-400 font-mono">10/10</div>
-            <div class="text-[9px] uppercase text-slate-400">Score</div>
-          </div>
-          <div>
-            <div id="cert-accuracy" class="text-lg font-black text-emerald-400 font-mono">100%</div>
-            <div class="text-[9px] uppercase text-slate-400">Accuracy</div>
-          </div>
-          <div>
-            <div id="cert-rating" class="text-[11px] font-bold text-gold-300 mt-1">Mastery</div>
-            <div class="text-[9px] uppercase text-slate-400">Rating</div>
-          </div>
-        </div>
-        <div class="flex items-center justify-between text-[10px] text-slate-400 pt-3 border-t border-slate-800">
-          <span>Code: <strong id="cert-code" class="text-gold-300 font-mono">GENERAL</strong></span>
-          <span id="cert-date">Date</span>
-        </div>
-      </div>
-      <div class="flex justify-center gap-2">
-        <button onclick="window.print()" class="px-4 py-2 rounded-xl font-bold gold-btn text-xs flex items-center gap-1.5"><i class="fa-solid fa-print"></i> Print</button>
-        <button onclick="closeCertificateModal()" class="px-4 py-2 rounded-xl font-bold navy-btn text-xs">Close</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- APPLICATION ENGINE -->
-  <script>
-    /**
-     * Paste deployed Web App URL for custom domain hosting (e.g., projectprime.irayahighschool.com)
-     */
-    const WEB_APP_EXEC_URL = 'https://script.google.com/macros/s/AKfycbwOa-FhO5G4s7mP5L4V_wK1yC7w/exec';
-
-    const STORAGE_KEYS = {
-      ACTIVE_CODE: 'PRIME_ACTIVE_TEACHER_CODE',
-      TEACHER_PROFILE: 'PRIME_LOGGED_TEACHER',
-      TEACHER_CRED: 'PRIME_TEACHER_CRED',
-      SAVED_STUDENT_NAME: 'PRIME_SAVED_STUDENT_NAME',
-      SAVED_STUDENT_SEC: 'PRIME_SAVED_STUDENT_SEC'
-    };
-
-    const SUPERSCRIPT_MAP = { '0':'⁰','1':'¹','2':'²','3':'³','4':'⁴','5':'⁵','6':'⁶','7':'⁷','8':'⁸','9':'⁹','-':'⁻','+':'⁺' };
-    const NORMAL_MAP = { '⁰':'0','¹':'1','²':'2','³':'3','⁴':'4','⁵':'5','⁶':'6','⁷':'7','⁸':'8','⁹':'9','⁻':'-','⁺':'+' };
-
-    function toSuperscript(str) { return String(str).split('').map(c => SUPERSCRIPT_MAP[c] || c).join(''); }
-    
-    function parseFractionToValue(rawStr) {
-      if (!rawStr) return NaN;
-      let s = String(rawStr).trim().replace(/−/g, '-').replace(/\s+/g, ' ');
-      let mixedMatch = s.match(/^(-?\d+)\s+(\d+)\/(\d+)$/);
-      if (mixedMatch) {
-        let whole = parseInt(mixedMatch[1]);
-        let num = parseInt(mixedMatch[2]);
-        let den = parseInt(mixedMatch[3]);
-        if (den === 0) return NaN;
-        let sign = whole < 0 ? -1 : 1;
-        return whole + (sign * (num / den));
-      }
-      let fracMatch = s.match(/^(-?\d+)\/(-?\d+)$/);
-      if (fracMatch) {
-        let num = parseInt(fracMatch[1]);
-        let den = parseInt(fracMatch[2]);
-        if (den === 0) return NaN;
-        return num / den;
-      }
-      return parseFloat(s);
-    }
-
-    function normalizeMathInput(str) {
-      let s = String(str || '').trim().replace(/\s+/g, ' ').replace(/−/g, '-');
-      let out = ''; let inSup = false;
-      for (const ch of s) {
-        if (NORMAL_MAP[ch] !== undefined) {
-          if (!inSup) { out += '^'; inSup = true; }
-          out += NORMAL_MAP[ch];
-        } else { inSup = false; out += ch; }
-      }
-      return out.toLowerCase();
-    }
-
-    const DOMAINS = [
-      { id: 'whole', title: 'Whole Numbers', badge: 'Domain 1', icon: 'fa-hashtag', desc: 'Arithmetic operations (1–12) with multi-term capability and regrouping.', hasNumberField: true, hasDigits: true, hasRegrouping: true, hasOperations: true, hasTerms: true },
-      { id: 'integers', title: 'Signed Integers', badge: 'Domain 2', icon: 'fa-plus-minus', desc: 'Positive and negative multi-term operations with sign controls.', hasDigits: true, hasIntegersMode: true, hasOperations: true, hasTerms: true },
-      { id: 'gemdas', title: 'Order of Operations', badge: 'Domain 3', icon: 'fa-layer-group', desc: 'Step-by-step arithmetic strictly evaluating Grouping, Exponents, MD, and AS.', hasDigits: true, hasOperations: true, hasTerms: true },
-      { id: 'fractions', title: 'Rational Fractions', badge: 'Domain 4', icon: 'fa-divide', desc: 'Similar, dissimilar, mixed numbers with configurable digits and 1-100 range.', hasOperations: true, hasTerms: true, hasFractionsControl: true },
-      { id: 'decimals', title: 'Decimal Operations', badge: 'Domain 5', icon: 'fa-bullseye', desc: 'Precision arithmetic with tenths and hundredths across multi-term expressions.', hasDigits: true, hasOperations: true, hasTerms: true },
-      { id: 'exponents', title: 'Exponents & Powers', badge: 'Domain 6', icon: 'fa-superscript', desc: 'Powers, product rules, and true superscript notation.', hasOperations: false, hasTerms: false },
-      { id: 'radicals', title: 'Roots & Radicals', badge: 'Domain 7', icon: 'fa-square-root-variable', desc: 'Principal square, cube, and fourth roots.', hasOperations: false, hasTerms: false },
-      { id: 'algebra', title: 'Linear Equations', badge: 'Domain 8', icon: 'fa-scale-balanced', desc: 'One-step and two-step linear equations for x.', hasOperations: false, hasTerms: false }
-    ];
-
-    const STUDY_GUIDES = [
-      { title: '1. Whole Numbers & Regrouping', rules: ['Addition: Carry tens to the left column.', 'Subtraction: Borrow 1 unit (worth 10) from the next place value.', 'Multi-term Order: In equations with 3+ terms, perform operations from left to right unless multiplication/division takes precedence.'] },
-      { title: '2. Signed Integers', rules: ['Same signs: Add absolute values and keep the common sign.', 'Different signs: Subtract smaller from larger, take larger absolute value sign.', 'Subtraction: Keep-Change-Change (add the opposite).', 'Multiple signs: Evaluate left-to-right combining consecutive integer operations.'] },
-      { title: '3. Rational Fractions (Similar, Dissimilar & Mixed)', rules: ['Similar: Denominators are the same. Simply combine numerators over the common denominator.', 'Dissimilar: Find the Least Common Denominator (LCD), convert each term, then combine.', 'Mixed Numbers: Convert to improper fractions first (e.g., 2 1/3 = 7/3), perform the operation, then simplify.', 'Signed Fractions: Negative sign belongs to numerator or whole fraction. Multiplying/dividing two negative fractions produces a positive.'] },
-      { title: '4. Order of Operations (PEMDAS / GEMDAS)', rules: ['G / P: Evaluate operations inside Grouping symbols or Parentheses first (innermost first).', 'E: Evaluate Exponents and powers next.', 'M / D: Perform Multiplication and Division from left to right in the order they appear.', 'A / S: Perform Addition and Subtraction from left to right in the order they appear.'] }
-    ];
-
-    const appState = {
-      activeTab: 'home',
-      selectedDomain: DOMAINS[0],
-      config: { 
-        count: 10, 
-        numberField: 'none', 
-        digits: 2, 
-        regrouping: 'with', 
-        integerMode: 'mixed', 
-        operations: ['+', '-', '*', '/'],
-        terms: 2,
-        fractionType: 'dissimilar',
-        fractionSign: 'mixed',
-        numDigits: 1,
-        denDigits: 1,
-        denMax: 12
-      },
-      quiz: { questions: [], currentIndex: 0, score: 0, chances: 3, answeredCurrent: false },
-      scores: [],
-      activeClassCode: '',
-      currentTeacher: null
-    };
-
-    window.addEventListener('DOMContentLoaded', () => {
-      loadSavedState();
-      renderCategoriesGrid();
-      renderGuides();
-      checkUrlParameters();
-    });
-
-    function loadSavedState() {
-      try {
-        const savedTeacher = localStorage.getItem(STORAGE_KEYS.TEACHER_PROFILE);
-        if (savedTeacher) {
-          appState.currentTeacher = JSON.parse(savedTeacher);
-          updateTeacherNavUI();
-        }
-
-        const savedCode = localStorage.getItem(STORAGE_KEYS.ACTIVE_CODE);
-        if (savedCode) {
-          setActiveTeacherCode(savedCode);
-        }
-
-        const savedName = localStorage.getItem(STORAGE_KEYS.SAVED_STUDENT_NAME);
-        if (savedName) document.getElementById('student-name-input').value = savedName;
-
-        const savedSec = localStorage.getItem(STORAGE_KEYS.SAVED_STUDENT_SEC);
-        if (savedSec) document.getElementById('student-section-input').value = savedSec;
-      } catch (e) {
-        console.warn('LocalStorage unavailable:', e);
-      }
-    }
-
-    function checkUrlParameters() {
-      const params = new URLSearchParams(window.location.search);
-      const teacherParam = params.get('teacher') || params.get('code');
-      const secParam = params.get('sec') || params.get('section');
-
-      if (teacherParam) {
-        const cleanCode = (secParam ? `${teacherParam}-${secParam}` : teacherParam).trim().toUpperCase();
-        setActiveTeacherCode(cleanCode);
-      }
-      if (secParam) {
-        document.getElementById('student-section-input').value = secParam.toUpperCase();
-      }
-    }
-
-    function switchTab(tabName) {
-      appState.activeTab = tabName;
-      ['home', 'config', 'quiz', 'results', 'scores', 'guides'].forEach(v => {
-        const el = document.getElementById('view-' + v);
-        if (el) el.classList.toggle('hidden', v !== tabName);
-      });
-
-      if (tabName === 'scores') {
-        updateScoresViewSecurity();
-      }
-      window.scrollTo(0, 0);
-    }
-
-    function setGuideTab(view) {
-      const isTeacher = view === 'teachers';
-      document.getElementById('guides-teacher-view').classList.toggle('hidden', !isTeacher);
-      document.getElementById('guides-math-view').classList.toggle('hidden', isTeacher);
-
-      const btnTeachers = document.getElementById('tab-btn-teachers-guide');
-      const btnMath = document.getElementById('tab-btn-math-guide');
-
-      btnTeachers.className = `px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${isTeacher ? 'gold-btn' : 'navy-btn'}`;
-      btnMath.className = `px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 ${!isTeacher ? 'gold-btn' : 'navy-btn'}`;
-    }
-
-    function updateScoresViewSecurity() {
-      const lockedState = document.getElementById('scores-locked-state');
-      const unlockedState = document.getElementById('scores-unlocked-state');
-
-      if (!appState.currentTeacher) {
-        lockedState.classList.remove('hidden');
-        unlockedState.classList.add('hidden');
-        appState.scores = [];
-      } else {
-        lockedState.classList.add('hidden');
-        unlockedState.classList.remove('hidden');
-        document.getElementById('filter-code-tag').textContent = appState.currentTeacher.classCode;
-        pullScoresFromCloud();
-      }
-    }
-
-    function renderCategoriesGrid() {
-      const grid = document.getElementById('categories-grid');
-      grid.innerHTML = DOMAINS.map(d => `
-        <div onclick="openDomainConfig('${d.id}')" class="glass-panel p-4 rounded-2xl cursor-pointer hover:border-gold-400 transition group flex flex-col justify-between space-y-2">
-          <div class="space-y-1.5">
-            <div class="flex items-center justify-between">
-              <span class="text-[9px] font-bold uppercase tracking-wider text-gold-400">${d.badge}</span>
-              <div class="w-7 h-7 rounded-lg bg-gold-500/15 border border-gold-500/30 flex items-center justify-center text-gold-400 group-hover:bg-gold-400 group-hover:text-navy-950 transition">
-                <i class="fa-solid ${d.icon} text-xs"></i>
-              </div>
-            </div>
-            <h3 class="text-base font-extrabold text-white group-hover:text-gold-300 transition">${d.title}</h3>
-            <p class="text-[11px] text-slate-400 leading-snug line-clamp-2">${d.desc}</p>
-          </div>
-          <div class="pt-1.5 border-t border-slate-800/80 flex items-center justify-between text-[11px] font-bold text-gold-400">
-            <span>Start Drill</span>
-            <i class="fa-solid fa-arrow-right text-[10px] group-hover:translate-x-1 transition"></i>
-          </div>
-        </div>
-      `).join('');
-    }
-
-    function openDomainConfig(domainId) {
-      const domain = DOMAINS.find(d => d.id === domainId) || DOMAINS[0];
-      appState.selectedDomain = domain;
-      document.getElementById('config-domain-badge').textContent = domain.badge;
-      document.getElementById('config-domain-title').textContent = domain.title;
-
-      document.getElementById('config-terms-box').classList.toggle('hidden', !domain.hasTerms);
-      document.getElementById('config-fractions-box').classList.toggle('hidden', !domain.hasFractionsControl);
-      document.getElementById('config-digits-box').classList.toggle('hidden', !!domain.hasFractionsControl);
-      document.getElementById('config-numberfield-box').classList.toggle('hidden', !domain.hasNumberField);
-      document.getElementById('config-regrouping-box').classList.toggle('hidden', !domain.hasRegrouping);
-      document.getElementById('config-integers-box').classList.toggle('hidden', !domain.hasIntegersMode);
-      document.getElementById('config-operations-box').classList.toggle('hidden', !domain.hasOperations);
-      
-      setConfigTerms(appState.config.terms || (domain.id === 'gemdas' ? 3 : 2));
-      if (domain.hasFractionsControl) {
-        setConfigFractionType(appState.config.fractionType || 'dissimilar');
-        setConfigFractionSign(appState.config.fractionSign || 'mixed');
-        syncNumDigits(appState.config.numDigits || 1);
-        syncDenDigits(appState.config.denDigits || 1);
-        syncDenMax(appState.config.denMax || 12);
-      }
-      switchTab('config');
-    }
-
-    function setConfigTerms(num) {
-      appState.config.terms = parseInt(num) || 2;
-      [2, 3, 4, 5].forEach(t => {
-        const btn = document.getElementById('btn-terms-' + t);
-        if (btn) {
-          btn.className = `py-2 rounded-lg text-xs font-bold border transition ${t === appState.config.terms ? 'gold-btn' : 'navy-btn'}`;
-        }
-      });
-    }
-
-    function setConfigFractionType(type) {
-      appState.config.fractionType = type;
-      ['similar', 'dissimilar', 'mixed', 'all'].forEach(t => {
-        const btn = document.getElementById('btn-frac-' + t);
-        if (btn) {
-          btn.className = `py-1.5 px-2 rounded-lg text-xs font-bold border transition text-center ${t === type ? 'gold-btn' : 'navy-btn'}`;
-        }
-      });
-    }
-
-    function setConfigFractionSign(sign) {
-      appState.config.fractionSign = sign;
-      ['mixed', 'pos', 'neg'].forEach(s => {
-        const btn = document.getElementById('btn-fracsign-' + s);
-        if (btn) {
-          btn.className = `py-1.5 px-2 rounded-lg text-xs font-bold border transition text-center ${s === sign ? 'gold-btn' : 'navy-btn'}`;
-        }
-      });
-    }
-
-    function syncNumDigits(val) {
-      const n = Math.max(1, Math.min(4, parseInt(val) || 1));
-      appState.config.numDigits = n;
-      document.getElementById('config-num-digits-range').value = n;
-      document.getElementById('config-num-digits-num').value = n;
-      document.getElementById('num-digits-display').textContent = `${n} Digit${n > 1 ? 's' : ''}`;
-    }
-
-    function syncDenDigits(val) {
-      const n = Math.max(1, Math.min(4, parseInt(val) || 1));
-      appState.config.denDigits = n;
-      document.getElementById('config-den-digits-range').value = n;
-      document.getElementById('config-den-digits-num').value = n;
-      document.getElementById('den-digits-display').textContent = `${n} Digit${n > 1 ? 's' : ''}`;
-    }
-
-    function syncDenMax(val) {
-      const n = Math.max(1, Math.min(100, parseInt(val) || 12));
-      appState.config.denMax = n;
-      document.getElementById('config-den-max-range').value = n;
-      document.getElementById('config-den-max-num').value = n;
-      document.getElementById('den-max-display').textContent = `Max: ${n}`;
-    }
-
-    function syncConfigCount(val) {
-      const n = Math.max(5, Math.min(100, parseInt(val) || 10));
-      appState.config.count = n;
-      document.getElementById('config-count-range').value = n;
-      document.getElementById('config-count-num').value = n;
-    }
-
-    function syncConfigDigits(val) {
-      const n = Math.max(1, Math.min(10, parseInt(val) || 2));
-      appState.config.digits = n;
-      document.getElementById('config-digits-range').value = n;
-      document.getElementById('config-digits-num').value = n;
-    }
-
-    function setConfigRegrouping(mode) {
-      appState.config.regrouping = mode;
-      document.getElementById('btn-regroup-with').className = `p-2 rounded-lg text-xs font-bold border transition ${mode === 'with' ? 'gold-btn' : 'navy-btn'}`;
-      document.getElementById('btn-regroup-without').className = `p-2 rounded-lg text-xs font-bold border transition ${mode === 'without' ? 'gold-btn' : 'navy-btn'}`;
-    }
-
-    function setConfigIntegerMode(mode) {
-      appState.config.integerMode = mode;
-      ['mixed', 'both-neg', 'both-pos'].forEach(m => {
-        const btn = document.getElementById('btn-int-' + m);
-        if (btn) btn.className = `p-2 rounded-lg text-xs font-bold border ${m === mode ? 'gold-btn' : 'navy-btn'}`;
-      });
-    }
-
-    function toggleOperation(op) {
-      const map = { '+': 'op-add', '-': 'op-sub', '*': 'op-mul', '/': 'op-div' };
-      const checkedOps = [];
-      Object.entries(map).forEach(([symbol, id]) => {
-        if (document.getElementById(id).checked) checkedOps.push(symbol);
-      });
-      if (checkedOps.length === 0) {
-        document.getElementById(map[op]).checked = true;
-        checkedOps.push(op);
-      }
-      appState.config.operations = checkedOps;
-    }
-
-    function randInt(min, max) { return Math.floor(Math.random() * (max - min + 1)) + min; }
-    function gcd(a, b) { a = Math.abs(a); b = Math.abs(b); while (b) { [a, b] = [b, a % b]; } return a || 1; }
-    function lcm(a, b) { return Math.abs(a * b) / gcd(a, b); }
-
-    function generateOperandByDigits(digits) {
-      const d = Math.max(1, Math.min(10, digits));
-      if (d === 1) return randInt(1, 9);
-      return randInt(Math.pow(10, d - 1), Math.pow(10, d) - 1);
-    }
-
-    // MULTI-TERM PROBLEM GENERATOR (Whole, Integers, GEMDAS, Fractions, Decimals)
-    function generateQuestionForDomain(domainId, cfg) {
-      const ops = cfg.operations.length ? cfg.operations : ['+'];
-      const numTerms = (['whole', 'integers', 'gemdas', 'fractions', 'decimals'].includes(domainId)) ? (cfg.terms || 2) : 2;
-
-      // 1. WHOLE NUMBERS (Strict Operation Filter)
-      if (domainId === 'whole') {
-        const nf = cfg.numberField;
-        const tableVal = nf === 'random' ? randInt(1, 12) : (nf !== 'none' ? parseInt(nf) : null);
-
-        if (numTerms === 2 && tableVal) {
-          const b = tableVal;
-          const factor = randInt(1, 12);
-          const op = ops[randInt(0, ops.length - 1)];
-          let a, answer, display, submode, hint;
-          if (op === '+') { a = randInt(1, 20); answer = a + b; display = `${a} + ${b}`; submode = `Table ${b} Addition`; hint = `${a} + ${b} = ${answer}.`; }
-          else if (op === '-') { a = b + randInt(1, 20); answer = a - b; display = `${a} − ${b}`; submode = `Table ${b} Subtraction`; hint = `${a} − ${b} = ${answer}.`; }
-          else if (op === '*') { a = factor; answer = a * b; display = `${a} × ${b}`; submode = `Table ${b} Multiplication`; hint = `${a} × ${b} = ${answer}.`; }
-          else { answer = factor; a = answer * b; display = `${a} ÷ ${b}`; submode = `Table ${b} Division`; hint = `${a} ÷ ${b} = ${answer}.`; }
-          return { display: `${display} = ?`, answer: String(answer), hint, submode, tip: 'Type the exact whole number.' };
-        }
-
-        let operands = [];
-        let operators = [];
-
-        for (let i = 0; i < numTerms; i++) {
-          operands.push(generateOperandByDigits(Math.min(3, cfg.digits)));
-          if (i > 0) operators.push(ops[randInt(0, ops.length - 1)]);
-        }
-
-        let running = operands[0];
-        let displayParts = [operands[0]];
-
-        for (let i = 1; i < numTerms; i++) {
-          let op = operators[i - 1];
-          let nextVal = operands[i];
-
-          if (op === '-' && running < nextVal) {
-            if (ops.includes('+')) { op = '+'; operators[i - 1] = '+'; }
-            else { running = nextVal + running; displayParts[0] = running; }
-          }
-          if (op === '/') {
-            nextVal = Math.max(1, randInt(1, 9));
-            operands[i] = nextVal;
-            running = running * nextVal;
-            displayParts[0] = running;
-            running = Math.floor(running / nextVal);
-          } else if (op === '*') {
-            nextVal = randInt(1, 9);
-            operands[i] = nextVal;
-            running *= nextVal;
-          } else if (op === '+') {
-            running += nextVal;
-          } else {
-            running -= nextVal;
-          }
-
-          const sym = op === '*' ? '×' : (op === '/' ? '÷' : (op === '-' ? '−' : '+'));
-          displayParts.push(sym);
-          displayParts.push(nextVal);
-        }
-
-        const display = displayParts.join(' ');
-        const submode = `${numTerms}-Term Whole Numbers`;
-        const hint = `Evaluate step-by-step: ${display} = ${running}.`;
-        return { display: `${display} = ?`, answer: String(running), hint, submode, tip: 'Type the whole number answer.' };
-      }
-
-      // 2. SIGNED INTEGERS (Strict Operation Filter)
-      if (domainId === 'integers') {
-        const fmt = n => (n < 0 ? `(${n})` : `${n}`);
-        let operands = [];
-        let operators = [];
-
-        for (let i = 0; i < numTerms; i++) {
-          let val = generateOperandByDigits(Math.min(3, cfg.digits));
-          if (cfg.integerMode === 'both-neg') { val = -val; }
-          else if (cfg.integerMode === 'mixed') { if (Math.random() < 0.5) val = -val; }
-          operands.push(val);
-          if (i > 0) operators.push(ops[randInt(0, ops.length - 1)]);
-        }
-
-        let running = operands[0];
-        let displayParts = [fmt(operands[0])];
-
-        for (let i = 1; i < numTerms; i++) {
-          let op = operators[i - 1];
-          let val = operands[i];
-          if (op === '*') { val = randInt(-5, 5) || 2; operands[i] = val; running *= val; }
-          else if (op === '/') { val = randInt(1, 4); operands[i] = val; running = running * val; displayParts[0] = fmt(running); running = Math.floor(running / val); }
-          else if (op === '+') running += val;
-          else running -= val;
-
-          const sym = op === '*' ? '×' : (op === '/' ? '÷' : (op === '-' ? '−' : '+'));
-          displayParts.push(sym);
-          displayParts.push(fmt(val));
-        }
-
-        const display = displayParts.join(' ');
-        const submode = `${numTerms}-Term Signed Integers`;
-        const hint = `Compute step-by-step applying integer rules: ${display} = ${running}.`;
-        return { display: `${display} = ?`, answer: String(running), hint, submode, tip: 'Include negative sign (-) if answer is negative.' };
-      }
-
-      // 3. ORDER OF OPERATIONS: DYNAMIC PEMDAS / GEMDAS ENGINE
-      if (domainId === 'gemdas') {
-        const allowedOps = ops.filter(o => ['+', '-', '*', '/'].includes(o));
-        const activeOps = allowedOps.length ? allowedOps : ['+'];
-        const numTerms = Math.max(2, Math.min(5, cfg.terms || 3));
-
-        function getOperatorsSequence(length) {
-          let pool = [];
-          let distinctNeeded = Math.min(length, activeOps.length);
-          let shuffled = [...activeOps].sort(() => 0.5 - Math.random());
-          for (let i = 0; i < distinctNeeded; i++) pool.push(shuffled[i]);
-          while (pool.length < length) {
-            pool.push(activeOps[randInt(0, activeOps.length - 1)]);
-          }
-          return pool.sort(() => 0.5 - Math.random());
-        }
-
-        const symMap = { '+': '+', '-': '−', '*': '×', '/': '÷' };
-        let displayStr = '';
-        let evalAns = 0;
-        let hintSteps = [];
-
-        const opList = getOperatorsSequence(numTerms - 1);
-
-        if (numTerms === 2) {
-          const op = opList[0];
-          const hasGrouping = Math.random() < 0.35 && ['+', '-'].includes(op);
-          let a = randInt(2, 12), b = randInt(2, 9);
-          
-          if (op === '/') {
-            b = randInt(2, 6);
-            evalAns = randInt(2, 8);
-            a = b * evalAns;
-          } else if (op === '*') {
-            evalAns = a * b;
-          } else if (op === '+') {
-            evalAns = a + b;
-          } else {
-            if (a < b) [a, b] = [b, a];
-            evalAns = a - b;
-          }
-
-          if (hasGrouping) {
-            displayStr = `(${a} ${symMap[op]} ${b})²`;
-            evalAns = evalAns * evalAns;
-            hintSteps.push(`Step 1 (Parentheses): (${a} ${symMap[op]} ${b}) = ${Math.sqrt(evalAns)}`);
-            hintSteps.push(`Step 2 (Exponent): ${Math.sqrt(evalAns)}² = ${evalAns}`);
-          } else {
-            displayStr = `${a} ${symMap[op]} ${b}`;
-            hintSteps.push(`Solve: ${displayStr} = ${evalAns}`);
-          }
-        } 
-        else if (numTerms === 3) {
-          const op1 = opList[0];
-          const op2 = opList[1];
-          const pattern = randInt(1, 4);
-
-          if (pattern === 1) {
-            let a = randInt(2, 9), b = randInt(2, 9), c = randInt(2, 8);
-            let inside = 0;
-            if (op1 === '/') { b = randInt(2, 5); inside = randInt(2, 6); a = b * inside; }
-            else if (op1 === '*') inside = a * b;
-            else if (op1 === '+') inside = a + b;
-            else { if (a < b) [a, b] = [b, a]; inside = a - b; }
-
-            if (op2 === '/') {
-              let factor = randInt(2, 4);
-              inside = factor * randInt(2, 5);
-              if (op1 === '+') { a = Math.floor(inside / 2); b = inside - a; }
-              else if (op1 === '*') { a = inside; b = 1; }
-              else if (op1 === '-') { a = inside + 3; b = 3; }
-              c = factor;
-              evalAns = Math.floor(inside / c);
-            } else if (op2 === '*') { evalAns = inside * c; }
-            else if (op2 === '+') { evalAns = inside + c; }
-            else { evalAns = inside - c; }
-
-            displayStr = `(${a} ${symMap[op1]} ${b}) ${symMap[op2]} ${c}`;
-            hintSteps.push(`Step 1 (Parentheses): (${a} ${symMap[op1]} ${b}) = ${inside}`);
-            hintSteps.push(`Step 2 (${symMap[op2]}): ${inside} ${symMap[op2]} ${c} = ${evalAns}`);
-          } else if (pattern === 2) {
-            let a = randInt(2, 8), b = randInt(2, 9), c = randInt(2, 6);
-            let inside = 0;
-            if (op2 === '/') { c = randInt(2, 4); inside = randInt(2, 6); b = c * inside; }
-            else if (op2 === '*') inside = b * c;
-            else if (op2 === '+') inside = b + c;
-            else { if (b < c) [b, c] = [c, b]; inside = b - c; }
-
-            if (op1 === '/') {
-              let factor = inside || 2;
-              evalAns = randInt(2, 6);
-              a = factor * evalAns;
-            } else if (op1 === '*') { evalAns = a * inside; }
-            else if (op1 === '+') { evalAns = a + inside; }
-            else { a = inside + randInt(2, 10); evalAns = a - inside; }
-
-            displayStr = `${a} ${symMap[op1]} (${b} ${symMap[op2]} ${c})`;
-            hintSteps.push(`Step 1 (Parentheses): (${b} ${symMap[op2]} ${c}) = ${inside}`);
-            hintSteps.push(`Step 2 (${symMap[op1]}): ${a} ${symMap[op1]} ${inside} = ${evalAns}`);
-          } else if (pattern === 3 && activeOps.length >= 2) {
-            let base = randInt(2, 5);
-            let expVal = base * base;
-            let b = randInt(2, 6), c = randInt(1, 8);
-            
-            if (op1 === '*') {
-              let prod = expVal * b;
-              evalAns = op2 === '+' ? prod + c : prod - c;
-              displayStr = `${base}² × ${b} ${symMap[op2]} ${c}`;
-              hintSteps.push(`Step 1 (Exponent): ${base}² = ${expVal}`);
-              hintSteps.push(`Step 2 (Multiplication): ${expVal} × ${b} = ${prod}`);
-              hintSteps.push(`Step 3 (${symMap[op2]}): ${prod} ${symMap[op2]} ${c} = ${evalAns}`);
-            } else {
-              let prod = b * c;
-              evalAns = op1 === '+' ? expVal + prod : expVal - prod;
-              displayStr = `${base}² ${symMap[op1]} ${b} × ${c}`;
-              hintSteps.push(`Step 1 (Exponent): ${base}² = ${expVal}`);
-              hintSteps.push(`Step 2 (Multiplication): ${b} × ${c} = ${prod}`);
-              hintSteps.push(`Step 3 (${symMap[op1]}): ${expVal} ${symMap[op1]} ${prod} = ${evalAns}`);
-            }
-          } else {
-            let a = randInt(2, 10), b = randInt(2, 8), c = randInt(2, 6);
-            if (op1 === '*' || op1 === '/') {
-              let first = (op1 === '*') ? a * b : a;
-              if (op1 === '/') { b = randInt(2, 5); first = randInt(2, 6); a = b * first; }
-              evalAns = (op2 === '+') ? first + c : ((op2 === '-') ? first - c : first * c);
-              displayStr = `${a} ${symMap[op1]} ${b} ${symMap[op2]} ${c}`;
-              hintSteps.push(`Step 1 (MD Precedence): ${a} ${symMap[op1]} ${b} = ${first}`);
-              hintSteps.push(`Step 2 (${symMap[op2]}): ${first} ${symMap[op2]} ${c} = ${evalAns}`);
-            } else {
-              let second = (op2 === '*') ? b * c : b;
-              if (op2 === '/') { c = randInt(2, 4); second = randInt(2, 5); b = c * second; }
-              evalAns = (op1 === '+') ? a + second : a - second;
-              displayStr = `${a} ${symMap[op1]} ${b} ${symMap[op2]} ${c}`;
-              hintSteps.push(`Step 1 (MD Precedence): ${b} ${symMap[op2]} ${c} = ${second}`);
-              hintSteps.push(`Step 2 (${symMap[op1]}): ${a} ${symMap[op1]} ${second} = ${evalAns}`);
-            }
-          }
-        } 
-        else {
-          let b = randInt(2, 6), c = randInt(1, 5);
-          let inside = b + c;
-          let m = randInt(2, 4);
-          let divD = randInt(2, 4), q = randInt(2, 5);
-          let divN = divD * q;
-          let extra = randInt(1, 10);
-
-          let chosen = [...opList];
-          let hasM = chosen.includes('*'), hasD = chosen.includes('/'), hasS = chosen.includes('-');
-
-          if (hasM && hasD) {
-            evalAns = (m * inside) - q + (numTerms === 5 ? extra : 0);
-            displayStr = `${m} × (${b} + ${c}) − ${divN} ÷ ${divD}` + (numTerms === 5 ? ` + ${extra}` : '');
-            hintSteps.push(`Step 1 (Grouping): (${b} + ${c}) = ${inside}`);
-            hintSteps.push(`Step 2 (Multiplication & Division): ${m} × ${inside} = ${m * inside}, and ${divN} ÷ ${divD} = ${q}`);
-            hintSteps.push(`Step 3 (Addition & Subtraction): ${m * inside} − ${q}` + (numTerms === 5 ? ` + ${extra} = ${evalAns}` : ` = ${evalAns}`));
-          } else if (hasM) {
-            let k = randInt(2, 6);
-            evalAns = m * inside + k + (numTerms === 5 ? extra : 0);
-            displayStr = `${m} × (${b} + ${c}) + ${k}` + (numTerms === 5 ? ` + ${extra}` : '');
-            hintSteps.push(`Step 1 (Grouping): (${b} + ${c}) = ${inside}`);
-            hintSteps.push(`Step 2 (Multiplication): ${m} × ${inside} = ${m * inside}`);
-            hintSteps.push(`Step 3 (Addition): ${evalAns}`);
-          } else {
-            let offset = randInt(10, 25);
-            evalAns = offset - inside + (numTerms === 5 ? extra : 0);
-            displayStr = `${offset} − (${b} + ${c})` + (numTerms === 5 ? ` + ${extra}` : '');
-            hintSteps.push(`Step 1 (Grouping): (${b} + ${c}) = ${inside}`);
-            hintSteps.push(`Step 2 (Addition/Subtraction): Result = ${evalAns}`);
-          }
-        }
-
-        const submode = `GEMDAS (${numTerms} Terms: ${activeOps.map(o => symMap[o]).join(' ')})`;
-        const hint = hintSteps.join(' → ');
-        return { 
-          display: `${displayStr} = ?`, 
-          answer: String(evalAns), 
-          hint: hint, 
-          submode: submode, 
-          tip: 'Solve using exact GEMDAS sequence: Grouping → Exponents → Multiplication/Division → Addition/Subtraction.' 
-        };
-      }
-
-      // 4. RATIONAL FRACTIONS (Configurable Numerator/Denominator Digits & Denominators 1-100)
-      if (domainId === 'fractions') {
-        const allowedOps = ops.filter(o => ['+', '-', '*', '/'].includes(o));
-        const activeOps = allowedOps.length ? allowedOps : ['+'];
-        const fracType = cfg.fractionType || 'dissimilar';
-        const fracSign = cfg.fractionSign || 'mixed';
-        const numDigits = Math.max(1, Math.min(4, cfg.numDigits || 1));
-        const denDigits = Math.max(1, Math.min(4, cfg.denDigits || 1));
-        const denMaxLimit = Math.max(1, Math.min(100, cfg.denMax || 12));
-
-        function generateFractionTerm(fixedDenom = null) {
-          let denMin = denDigits === 1 ? 1 : Math.pow(10, denDigits - 1);
-          let denMax = Math.min(denMaxLimit, Math.pow(10, denDigits) - 1);
-          if (denMin > denMax) denMin = 1;
-
-          let den = fixedDenom || randInt(denMin, denMax);
-          if (den <= 0) den = 1;
-
-          let numMin = numDigits === 1 ? 1 : Math.pow(10, numDigits - 1);
-          let numMax = Math.pow(10, numDigits) - 1;
-          let num = randInt(numMin, Math.min(numMax, den > 1 && den - 1 > numMin ? den - 1 : numMax));
-          if (num <= 0) num = 1;
-
-          let whole = 0;
-          const makeMixed = (fracType === 'mixed') || (fracType === 'all' && Math.random() < 0.5);
-          if (makeMixed) {
-            whole = randInt(1, Math.min(9, Math.pow(10, Math.min(2, numDigits)) - 1));
-          }
-
-          let totalNum = (whole * den) + num;
-
-          let isNeg = false;
-          if (fracSign === 'neg') isNeg = true;
-          else if (fracSign === 'mixed') isNeg = Math.random() < 0.5;
-
-          if (isNeg) totalNum = -totalNum;
-
-          let str = '';
-          if (den === 1) {
-            str = `${totalNum}`;
-          } else if (whole > 0) {
-            str = `${whole} ${num}/${den}`;
-            if (isNeg) str = `-${str}`;
-          } else {
-            str = isNeg ? `-${num}/${den}` : `${num}/${den}`;
-          }
-
-          return {
-            whole,
-            num,
-            den,
-            improperNum: totalNum,
-            improperDen: den,
-            display: isNeg && den > 1 ? `(${str})` : str
-          };
-        }
-
-        let sharedDenom = null;
-        if (fracType === 'similar') {
-          let denMin = denDigits === 1 ? 1 : Math.pow(10, denDigits - 1);
-          let denMax = Math.min(denMaxLimit, Math.pow(10, denDigits) - 1);
-          if (denMin > denMax) denMin = 1;
-          sharedDenom = randInt(denMin, denMax);
-        }
-
-        let termsList = [];
-        let operators = [];
-
-        for (let i = 0; i < numTerms; i++) {
-          termsList.push(generateFractionTerm(sharedDenom));
-          if (i > 0) operators.push(activeOps[randInt(0, activeOps.length - 1)]);
-        }
-
-        let runningNum = termsList[0].improperNum;
-        let runningDen = termsList[0].improperDen;
-
-        for (let i = 1; i < numTerms; i++) {
-          let op = operators[i - 1];
-          let nextNum = termsList[i].improperNum;
-          let nextDen = termsList[i].improperDen;
-
-          if (op === '+') {
-            runningNum = (runningNum * nextDen) + (nextNum * runningDen);
-            runningDen = runningDen * nextDen;
-          } else if (op === '-') {
-            runningNum = (runningNum * nextDen) - (nextNum * runningDen);
-            runningDen = runningDen * nextDen;
-          } else if (op === '*') {
-            runningNum = runningNum * nextNum;
-            runningDen = runningDen * nextDen;
-          } else if (op === '/') {
-            if (nextNum === 0) nextNum = 1;
-            runningNum = runningNum * nextDen;
-            runningDen = runningDen * nextNum;
-          }
-
-          let g = gcd(runningNum, runningDen);
-          runningNum = Math.floor(runningNum / g);
-          runningDen = Math.floor(runningDen / g);
-          if (runningDen < 0) { runningNum = -runningNum; runningDen = -runningDen; }
-        }
-
-        let finalAnsStr = '';
-        let mixedEquivStr = '';
-
-        if (runningDen === 1) {
-          finalAnsStr = `${runningNum}`;
-        } else {
-          finalAnsStr = `${runningNum}/${runningDen}`;
-          let absNum = Math.abs(runningNum);
-          if (absNum > runningDen) {
-            let w = Math.floor(absNum / runningDen);
-            let rem = absNum % runningDen;
-            if (rem > 0) {
-              mixedEquivStr = `${runningNum < 0 ? '-' : ''}${w} ${rem}/${runningDen}`;
-            }
-          }
-        }
-
-        let displayParts = [termsList[0].display];
-        const symMap = { '+': '+', '-': '−', '*': '×', '/': '÷' };
-        for (let i = 1; i < numTerms; i++) {
-          displayParts.push(symMap[operators[i - 1]]);
-          displayParts.push(termsList[i].display);
-        }
-
-        const display = displayParts.join(' ');
-        let submode = `${fracType.toUpperCase()} Fractions (${numTerms} Terms | Denom ≤ ${denMaxLimit})`;
-        if (fracSign === 'mixed') submode += ' [Signed]';
-
-        let hint = `Convert mixed numbers to improper fractions, resolve signs, and simplify: ${finalAnsStr}`;
-        if (mixedEquivStr) hint += ` (or ${mixedEquivStr})`;
-
-        return { 
-          display: `${display} = ?`, 
-          answer: finalAnsStr, 
-          altAnswer: mixedEquivStr,
-          targetValue: runningNum / runningDen,
-          isFraction: true,
-          hint: hint, 
-          submode: submode, 
-          tip: 'Enter in simplest form a/b, mixed number w a/b, or whole number.' 
-        };
-      }
-
-      // 5. DECIMALS (Strict Operation Filter)
-      if (domainId === 'decimals') {
-        const allowedOps = ops.filter(o => ['+', '-'].includes(o));
-        const activeOps = allowedOps.length ? allowedOps : ['+'];
-
-        let operands = [];
-        let operators = [];
-
-        for (let i = 0; i < numTerms; i++) {
-          operands.push(parseFloat((randInt(10, 150) / 10).toFixed(1)));
-          if (i > 0) operators.push(activeOps[randInt(0, activeOps.length - 1)]);
-        }
-
-        let running = operands[0];
-        let displayParts = [operands[0].toFixed(1)];
-
-        for (let i = 1; i < numTerms; i++) {
-          let op = operators[i - 1];
-          let val = operands[i];
-
-          if (op === '-' && running < val) {
-            op = '+';
-            operators[i - 1] = '+';
-          }
-          if (op === '+') running += val;
-          else running -= val;
-
-          displayParts.push(op === '-' ? '−' : '+');
-          displayParts.push(val.toFixed(1));
-        }
-
-        running = parseFloat(running.toFixed(2));
-        const display = displayParts.join(' ');
-        const submode = `${numTerms}-Term Decimal Arithmetic`;
-        const hint = `Compute step-by-step: ${display} = ${running}.`;
-        return { display: `${display} = ?`, answer: String(running), hint, submode, tip: 'Type exact decimal.' };
-      }
-
-      // 6. EXPONENTS
-      if (domainId === 'exponents') {
-        const base = randInt(2, 9); const exp = randInt(2, 4);
-        const ans = Math.pow(base, exp);
-        return { display: `${base}${toSuperscript(exp)} = ?`, answer: String(ans), hint: `${base} to power ${exp} is ${ans}.`, submode: 'Evaluating Powers', tip: 'Type evaluated numeric value.' };
-      }
-
-      // 7. RADICALS
-      if (domainId === 'radicals') {
-        const r = randInt(2, 12);
-        return { display: `√(${r * r}) = ?`, answer: String(r), hint: `Square root is ${r}.`, submode: 'Principal Square Root', tip: 'Type positive root.' };
-      }
-
-      // 8. LINEAR EQUATIONS
-      const x = randInt(-10, 12) || 3; const m = randInt(2, 9); const b = randInt(-15, 15); const rhs = m * x + b;
-      return { display: `${m}x ${b >= 0 ? '+ ' + b : '− ' + Math.abs(b)} = ${rhs}`, answer: String(x), hint: `x = ${x}`, submode: 'Linear Equation', tip: 'Type numeric value of x.' };
-    }
-
-    function startQuizSession() {
-      const questions = [];
-      for (let i = 0; i < appState.config.count; i++) {
-        questions.push(generateQuestionForDomain(appState.selectedDomain.id, appState.config));
-      }
-      appState.quiz = { questions, currentIndex: 0, score: 0, chances: 3, answeredCurrent: false };
-      switchTab('quiz');
-      renderCurrentQuestion();
-    }
-
-    function renderCurrentQuestion() {
-      const q = appState.quiz.questions[appState.quiz.currentIndex];
-      appState.quiz.chances = 3;
-      appState.quiz.answeredCurrent = false;
-
-      document.getElementById('quiz-progress-text').textContent = `Q ${appState.quiz.currentIndex + 1} of ${appState.quiz.questions.length}`;
-      document.getElementById('quiz-cat-name').textContent = appState.selectedDomain.title;
-      document.getElementById('quiz-score-preview').textContent = `Score: ${appState.quiz.score}`;
-      document.getElementById('quiz-problem-submode').textContent = q.submode;
-      document.getElementById('quiz-problem-display').textContent = q.display;
-      document.getElementById('quiz-problem-tip').textContent = q.tip;
-      renderChancesHearts();
-
-      const fb = document.getElementById('quiz-feedback-box');
-      fb.classList.add('hidden');
-      const input = document.getElementById('quiz-answer-input');
-      input.value = '';
-      input.disabled = false;
-      input.focus();
-
-      const btn = document.getElementById('btn-check-answer');
-      btn.innerHTML = `<span>Check</span><i class="fa-solid fa-circle-check"></i>`;
-      btn.onclick = checkCurrentAnswer;
-    }
-
-    function renderChancesHearts() {
-      const container = document.getElementById('quiz-chances-container');
-      container.innerHTML = Array.from({ length: 3 }, (_, i) => `<i class="fa-solid fa-heart ${i < appState.quiz.chances ? 'text-gold-400' : 'text-slate-700'} text-xs"></i>`).join('');
-    }
-
-    function handleQuizInputKeydown(e) {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        if (appState.quiz.answeredCurrent) nextQuestion();
-        else checkCurrentAnswer();
-      }
-    }
-
-    function checkCurrentAnswer() {
-      if (appState.quiz.answeredCurrent) { nextQuestion(); return; }
-      const inputEl = document.getElementById('quiz-answer-input');
-      const rawUser = inputEl.value.trim();
-      if (!rawUser) return;
-
-      const q = appState.quiz.questions[appState.quiz.currentIndex];
-      let isCorrect = false;
-
-      if (q.isFraction) {
-        let userVal = parseFractionToValue(rawUser);
-        if (!isNaN(userVal) && typeof q.targetValue === 'number') {
-          isCorrect = Math.abs(userVal - q.targetValue) < 0.0001;
-        }
-      }
-
-      if (!isCorrect) {
-        let normUser = normalizeMathInput(rawUser);
-        let normAns = normalizeMathInput(q.answer);
-        let normAlt = q.altAnswer ? normalizeMathInput(q.altAnswer) : null;
-        isCorrect = (normUser === normAns) || (normAlt && normUser === normAlt);
-      }
-
-      const fb = document.getElementById('quiz-feedback-box');
-      fb.classList.remove('hidden');
-
-      if (isCorrect) {
-        appState.quiz.score++;
-        appState.quiz.answeredCurrent = true;
-        document.getElementById('quiz-score-preview').textContent = `Score: ${appState.quiz.score}`;
-        fb.className = 'p-3 rounded-xl text-xs font-medium border bg-emerald-950/80 border-emerald-500/50 text-emerald-200';
-        fb.innerHTML = `<div class="font-bold text-emerald-400 mb-0.5"><i class="fa-solid fa-circle-check mr-1"></i> Correct!</div><div>${q.hint}</div>`;
-        lockQuestionAndShowNext();
-      } else {
-        appState.quiz.chances--;
-        renderChancesHearts();
-        if (appState.quiz.chances > 0) {
-          fb.className = 'p-3 rounded-xl text-xs font-medium border bg-amber-950/80 border-amber-500/50 text-amber-200';
-          fb.innerHTML = `<div class="font-bold text-amber-400"><i class="fa-solid fa-triangle-exclamation mr-1"></i> Incorrect. ${appState.quiz.chances} attempt(s) left.</div>`;
-          inputEl.select();
-        } else {
-          appState.quiz.answeredCurrent = true;
-          fb.className = 'p-3 rounded-xl text-xs font-medium border bg-red-950/80 border-red-500/50 text-red-200';
-          fb.innerHTML = `<div class="font-bold text-red-400 mb-0.5"><i class="fa-solid fa-circle-xmark mr-1"></i> Answer: <span class="font-mono text-gold-300">${q.answer}</span></div><div>${q.hint}</div>`;
-          lockQuestionAndShowNext();
-        }
-      }
-    }
-
-    function lockQuestionAndShowNext() {
-      const btn = document.getElementById('btn-check-answer');
-      const isLast = appState.quiz.currentIndex >= appState.quiz.questions.length - 1;
-      btn.innerHTML = isLast ? `<span>Finish</span><i class="fa-solid fa-flag-checkered"></i>` : `<span>Next</span><i class="fa-solid fa-arrow-right"></i>`;
-      btn.onclick = nextQuestion;
-    }
-
-    function nextQuestion() {
-      if (appState.quiz.currentIndex < appState.quiz.questions.length - 1) {
-        appState.quiz.currentIndex++;
-        renderCurrentQuestion();
-      } else {
-        showQuizResults();
-      }
-    }
-
-    function insertToolbarSymbol(sym) {
-      const input = document.getElementById('quiz-answer-input');
-      const start = input.selectionStart || input.value.length;
-      input.value = input.value.slice(0, start) + sym + input.value.slice(input.selectionEnd || input.value.length);
-      input.focus();
-    }
-
-    function openExponentSuperscriptPrompt() {
-      const exp = prompt('Enter exponent value:');
-      if (exp) insertToolbarSymbol(toSuperscript(exp.trim()));
-    }
-
-    function confirmExitQuiz() {
-      if (confirm('Exit current practice session? Progress will not be saved.')) switchTab('home');
-    }
-
-    function getMasteryRating(pct) {
-      if (pct >= 90) return 'Advanced Mastery';
-      if (pct >= 75) return 'Proficient';
-      if (pct >= 50) return 'Developing';
-      return 'Beginning';
-    }
-
-    function showQuizResults() {
-      const score = appState.quiz.score;
-      const total = appState.quiz.questions.length;
-      const pct = Math.round((score / total) * 100);
-      document.getElementById('results-score-display').textContent = `${score} / ${total}`;
-      document.getElementById('results-percentage-display').textContent = `${pct}%`;
-      document.getElementById('results-mastery-display').textContent = getMasteryRating(pct);
-
-      if (appState.activeClassCode) {
-        document.getElementById('student-code-input').value = appState.activeClassCode;
-      }
-
-      switchTab('results');
-
-      const savedName = localStorage.getItem(STORAGE_KEYS.SAVED_STUDENT_NAME);
-      if (savedName && savedName.trim() !== '') {
-        triggerAutoSaveSubmission();
-      }
-    }
-
-    // --- UNIVERSAL MULTI-DEVICE API DISPATCHER (Android Non-Incognito Compatible) ---
-    async function callAppsScriptApi(params) {
-      // 1. Direct Native Call (if opened directly inside script.google.com iframe)
-      if (typeof google !== 'undefined' && google.script && google.script.run) {
-        return new Promise((resolve, reject) => {
-          if (params.action === 'teacher_register') {
-            google.script.run
-              .withSuccessHandler(res => resolve(typeof res === 'string' ? JSON.parse(res) : res))
-              .withFailureHandler(err => reject(new Error(err.message || err)))
-              .registerTeacher(params);
-            return;
-          }
-          if (params.action === 'teacher_login') {
-            google.script.run
-              .withSuccessHandler(res => resolve(typeof res === 'string' ? JSON.parse(res) : res))
-              .withFailureHandler(err => reject(new Error(err.message || err)))
-              .loginTeacher(params.username, params.password);
-            return;
-          }
-          if (params.action === 'fetch') {
-            google.script.run
-              .withSuccessHandler(records => resolve({ status: 'success', records: records || [] }))
-              .withFailureHandler(err => reject(new Error(err.message || err)))
-              .queryScoresFromSheet(params.classCode);
-            return;
-          }
-        });
-      }
-
-      // 2. Custom Domain (e.g., projectprime.irayahighschool.com)
-      const targetUrl = (typeof WEB_APP_EXEC_URL !== 'undefined' ? WEB_APP_EXEC_URL : '').trim();
-      if (!targetUrl || !targetUrl.startsWith('https://script.google.com/macros/s/')) {
-        throw new Error('Missing Web App URL. Set WEB_APP_EXEC_URL in Index.html.');
-      }
-
-      const url = new URL(targetUrl);
-      Object.entries(params).forEach(([k, v]) => url.searchParams.set(k, v));
-      url.searchParams.set('_nocache', Date.now());
-
-      // Attempt 1: Fetch with credentials omitted (strips conflicting Google accounts on Android)
-      try {
-        const response = await fetch(url.toString(), {
-          method: 'GET',
-          mode: 'cors',
-          credentials: 'omit',
-          redirect: 'follow'
-        });
-        if (response.ok) {
-          const data = await response.json();
-          return data;
-        }
-      } catch (fetchErr) {
-        // Fallback to JSONP if CORS blocks the redirect
-      }
-
-      // Attempt 2: JSONP Script Injection Fallback
-      return new Promise((resolve, reject) => {
-        const callbackName = 'prime_cb_' + Date.now() + '_' + Math.floor(Math.random() * 1000000);
-        const script = document.createElement('script');
-
-        url.searchParams.set('callback', callbackName);
-        script.type = 'text/javascript';
-        script.async = true;
-        script.crossOrigin = 'anonymous';
-        script.referrerPolicy = 'no-referrer';
-
-        const timeout = setTimeout(() => {
-          cleanup();
-          reject(new Error('Connection timed out. Check deployment access settings.'));
-        }, 15000);
-
-        function cleanup() {
-          clearTimeout(timeout);
-          delete window[callbackName];
-          if (script.parentNode) script.parentNode.removeChild(script);
-        }
-
-        window[callbackName] = function(data) {
-          cleanup();
-          resolve(data);
-        };
-
-        script.onerror = function() {
-          cleanup();
-          reject(new Error('Could not connect to Google Apps Script. Ensure deployment is set to "Anyone".'));
-        };
-
-        script.src = url.toString();
-        (document.body || document.head).appendChild(script);
-      });
-    }
-
-    // --- AUTOMATIC SCORE SAVING ENGINE ---
-    async function triggerAutoSaveSubmission() {
-      const nameInput = document.getElementById('student-name-input');
-      const studentName = nameInput.value.trim();
-      if (!studentName) {
-        alert('Please enter your Full Name so your teacher can credit your work.');
-        nameInput.focus();
-        return;
-      }
-
-      const studentSection = document.getElementById('student-section-input').value.trim() || 'General';
-      const classCode = (document.getElementById('student-code-input').value.trim() || appState.activeClassCode || 'GENERAL').toUpperCase();
-      const score = appState.quiz.score;
-      const total = appState.quiz.questions.length;
-      const percentage = Math.round((score / total) * 100);
-
-      try {
-        localStorage.setItem(STORAGE_KEYS.SAVED_STUDENT_NAME, studentName);
-        localStorage.setItem(STORAGE_KEYS.SAVED_STUDENT_SEC, studentSection);
-      } catch (e) {}
-
-      let extraConfig = '';
-      if (appState.selectedDomain.id === 'fractions') {
-        extraConfig = `Type: ${appState.config.fractionType.toUpperCase()} | NumD: ${appState.config.numDigits} | DenD: ${appState.config.denDigits} | DenMax: ${appState.config.denMax}`;
-      } else if (['whole', 'integers', 'gemdas', 'decimals'].includes(appState.selectedDomain.id)) {
-        extraConfig = `${appState.config.terms} Terms`;
-      }
-
-      const configDetails = `${appState.config.digits}D | ${extraConfig} | Ops: ${appState.config.operations.join('')}`;
-
-      const record = {
-        timestamp: new Date().toISOString(),
-        studentName,
-        studentSection,
-        classCode,
-        categoryTitle: appState.selectedDomain.title,
-        submode: appState.quiz.questions[0]?.submode || 'Standard',
-        configDetails,
-        score,
-        total,
-        percentage,
-        mastery: getMasteryRating(percentage)
       };
-
-      const statusEl = document.getElementById('results-sync-status');
-      statusEl.innerHTML = `<i class="fa-solid fa-spinner fa-spin text-sky-400"></i><span>Saving automatically to Teacher (${classCode})...</span>`;
-
-      if (typeof google !== 'undefined' && google.script && google.script.run) {
-        google.script.run
-          .withSuccessHandler(() => {
-            statusEl.innerHTML = `<i class="fa-solid fa-circle-check text-emerald-400"></i><span class="text-emerald-300">Score recorded to teacher gradebook!</span>`;
-            openCertificateModal(record);
-          })
-          .withFailureHandler(() => {
-            openCertificateModal(record);
-          })
-          .recordScoreToSheet(record);
-        return;
-      }
-
-      try {
-        let endpoint = (typeof WEB_APP_EXEC_URL !== 'undefined' ? WEB_APP_EXEC_URL : '').trim() || window.location.href;
-        const url = new URL(endpoint);
-        url.searchParams.set('action', 'log');
-        Object.entries(record).forEach(([k, v]) => url.searchParams.set(k, v));
-        await fetch(url.toString(), { method: 'GET', mode: 'no-cors', credentials: 'omit' });
-        statusEl.innerHTML = `<i class="fa-solid fa-circle-check text-emerald-400"></i><span class="text-emerald-300">Score recorded to teacher gradebook!</span>`;
-      } catch (err) {
-        statusEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation text-amber-400"></i><span class="text-amber-300">Recorded offline</span>`;
-      }
-
-      openCertificateModal(record);
     }
+  }
+  return null;
+}
 
-    // --- TEACHER PROFILE & MULTI-DEVICE AUTHENTICATION ---
-    function openTeacherAuthModal() {
-      document.getElementById('modal-teacher-portal').classList.remove('hidden');
-      if (appState.currentTeacher) {
-        toggleTeacherView('dashboard');
-        updateTeacherNavUI();
-      } else {
-        toggleTeacherView('login');
-        setTimeout(() => {
-          const u = document.getElementById('login-username');
-          if (u) u.focus();
-        }, 100);
-      }
-    }
+/**
+ * ============================================================================
+ * SCORE MANAGEMENT ENDPOINTS
+ * ============================================================================
+ */
 
-    function closeTeacherAuthModal() {
-      document.getElementById('modal-teacher-portal').classList.add('hidden');
-    }
+/**
+ * Appends a completed student practice record to the 'Scores' sheet
+ */
+function recordScoreToSheet(record) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const { scoresSheet } = getOrCreateSheets();
+    scoresSheet.appendRow([
+      record.timestamp || new Date().toISOString(),
+      String(record.studentName || 'Anonymous').trim(),
+      String(record.studentSection || 'General').trim(),
+      String(record.classCode || 'GENERAL').trim().toUpperCase(),
+      String(record.categoryTitle || '').trim(),
+      String(record.submode || '').trim(),
+      String(record.configDetails || '').trim(),
+      Number(record.score || 0),
+      Number(record.total || 0),
+      Number(record.percentage || 0),
+      String(record.mastery || '').trim(),
+      String(record.questionDetails || '[]')
+    ]);
+    return { status: 'success', message: 'Score recorded.' };
+  } finally {
+    lock.releaseLock();
+  }
+}
 
-    function toggleTeacherView(viewName) {
-      document.getElementById('teacher-view-login').classList.toggle('hidden', viewName !== 'login');
-      document.getElementById('teacher-view-register').classList.toggle('hidden', viewName !== 'register');
-      document.getElementById('teacher-view-dashboard').classList.toggle('hidden', viewName !== 'dashboard');
-    }
+/**
+ * Fetches scores matching a teacher's class code (including section suffixes like REYES-9A)
+ */
+function queryScoresFromSheet(classCode) {
+  const targetCode = String(classCode || '').trim().toUpperCase();
+  const { scoresSheet } = getOrCreateSheets();
+  const data = scoresSheet.getDataRange().getValues();
+  const records = [];
 
-    function updateTeacherNavUI() {
-      const btnLabel = document.getElementById('nav-teacher-label');
-      if (appState.currentTeacher) {
-        btnLabel.textContent = appState.currentTeacher.username;
-        document.getElementById('dash-teacher-name').textContent = appState.currentTeacher.fullName;
-        document.getElementById('dash-teacher-code').textContent = appState.currentTeacher.classCode;
-        generateCustomStudentLink();
-      } else {
-        btnLabel.textContent = 'Portal';
-      }
-    }
+  for (let i = 1; i < data.length; i++) {
+    const row = data[i];
+    const rowCode = String(row[3] || '').trim().toUpperCase();
 
-    async function handleTeacherRegister() {
-      const fullName = document.getElementById('reg-fullname').value.trim();
-      const username = document.getElementById('reg-username').value.trim().toUpperCase();
-      const password = document.getElementById('reg-password').value.trim();
-      const classCode = (document.getElementById('reg-classcode').value.trim() || username).toUpperCase();
-
-      if (!fullName || !username || !password) {
-        alert('Please fill out all required fields.');
-        return;
-      }
-
-      const btn = document.getElementById('btn-register');
-      btn.disabled = true;
-      btn.textContent = 'Registering Account...';
-
-      try {
-        const res = await callAppsScriptApi({
-          action: 'teacher_register',
-          fullName: fullName,
-          username: username,
-          password: password,
-          classCode: classCode
-        });
-
-        btn.disabled = false;
-        btn.textContent = 'Create Account';
-
-        if (res && res.status === 'success') {
-          appState.currentTeacher = res.teacher;
-          localStorage.setItem(STORAGE_KEYS.TEACHER_PROFILE, JSON.stringify(res.teacher));
-          localStorage.setItem(STORAGE_KEYS.TEACHER_CRED, password);
-          setActiveTeacherCode(res.teacher.classCode);
-          updateTeacherNavUI();
-          toggleTeacherView('dashboard');
-          alert('Account created successfully!');
-        } else {
-          alert(res.message || 'Registration failed.');
-        }
-      } catch (err) {
-        btn.disabled = false;
-        btn.textContent = 'Create Account';
-        alert('Registration error: ' + (err.message || err));
-      }
-    }
-
-    async function handleTeacherLogin() {
-      const usernameInput = document.getElementById('login-username');
-      const passwordInput = document.getElementById('login-password');
-      const username = usernameInput.value.trim().toUpperCase();
-      const password = passwordInput.value.trim();
-
-      if (!username || !password) {
-        alert('Please enter both your Teacher Username and Password.');
-        if (!username) usernameInput.focus();
-        else passwordInput.focus();
-        return;
-      }
-
-      const btn = document.getElementById('btn-login');
-      btn.disabled = true;
-      btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-1"></i> Authenticating...`;
-
-      try {
-        const res = await callAppsScriptApi({
-          action: 'teacher_login',
-          username: username,
-          password: password
-        });
-
-        btn.disabled = false;
-        btn.textContent = 'Login to Account';
-
-        if (res && res.status === 'success') {
-          appState.currentTeacher = res.teacher;
-          localStorage.setItem(STORAGE_KEYS.TEACHER_PROFILE, JSON.stringify(res.teacher));
-          localStorage.setItem(STORAGE_KEYS.TEACHER_CRED, password);
-          setActiveTeacherCode(res.teacher.classCode);
-          
-          usernameInput.value = '';
-          passwordInput.value = '';
-
-          updateTeacherNavUI();
-          toggleTeacherView('dashboard');
-          
-          if (appState.activeTab === 'scores') {
-            updateScoresViewSecurity();
-          }
-        } else {
-          alert(res.message || 'Invalid username or password. Please try again.');
-          passwordInput.value = '';
-          passwordInput.focus();
-        }
-      } catch (err) {
-        btn.disabled = false;
-        btn.textContent = 'Login to Account';
-        alert('Login error: ' + (err.message || err));
-      }
-    }
-
-    function handleTeacherLogout() {
-      if (!confirm('Are you sure you want to log out of your teacher account? Student records will be hidden.')) {
-        return;
-      }
-
-      appState.currentTeacher = null;
-      appState.scores = [];
-      localStorage.removeItem(STORAGE_KEYS.TEACHER_PROFILE);
-      localStorage.removeItem(STORAGE_KEYS.TEACHER_CRED);
-
-      document.getElementById('login-username').value = '';
-      document.getElementById('login-password').value = '';
-      document.getElementById('reg-fullname').value = '';
-      document.getElementById('reg-username').value = '';
-      document.getElementById('reg-password').value = '';
-      document.getElementById('reg-classcode').value = '';
-
-      updateTeacherNavUI();
-      clearActiveTeacherCode();
-      toggleTeacherView('login');
-      closeTeacherAuthModal();
-
-      if (appState.activeTab === 'scores') {
-        updateScoresViewSecurity();
-      }
-
-      alert('Logged out. Gradebook data is now secured and hidden.');
-    }
-
-    function generateCustomStudentLink() {
-      if (!appState.currentTeacher) return;
-      const baseCode = appState.currentTeacher.classCode;
-      const subSec = document.getElementById('gen-section-subcode').value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-
-      let link = `${window.location.origin}${window.location.pathname}?teacher=${encodeURIComponent(baseCode)}`;
-      if (subSec) link += `&sec=${encodeURIComponent(subSec)}`;
-
-      document.getElementById('display-student-link').value = link;
-    }
-
-    function copyGeneratedLink() {
-      navigator.clipboard.writeText(document.getElementById('display-student-link').value);
-      const btn = document.getElementById('btn-copy-link');
-      btn.textContent = 'Copied!';
-      setTimeout(() => btn.textContent = 'Copy', 1500);
-    }
-
-    function viewTeacherScores() {
-      closeTeacherAuthModal();
-      switchTab('scores');
-    }
-
-    function setActiveTeacherCode(code) {
-      appState.activeClassCode = code;
-      try { localStorage.setItem(STORAGE_KEYS.ACTIVE_CODE, code); } catch (e) {}
-      document.getElementById('banner-code-display').textContent = code;
-      document.getElementById('classroom-banner').classList.remove('hidden');
-    }
-
-    function clearActiveTeacherCode() {
-      appState.activeClassCode = '';
-      try { localStorage.removeItem(STORAGE_KEYS.ACTIVE_CODE); } catch (e) {}
-      document.getElementById('classroom-banner').classList.add('hidden');
-    }
-
-    // --- SECURE GRADEBOOK RETRIEVAL ---
-    async function pullScoresFromCloud() {
-      if (!appState.currentTeacher) return;
-
-      const spinner = document.getElementById('sync-spinner');
-      if (spinner) spinner.classList.add('fa-spin');
-
-      const pass = localStorage.getItem(STORAGE_KEYS.TEACHER_CRED) || '';
-
-      try {
-        const res = await callAppsScriptApi({
-          action: 'fetch',
-          username: appState.currentTeacher.username,
-          password: pass,
-          classCode: appState.currentTeacher.classCode
-        });
-
-        if (res && res.status === 'success' && Array.isArray(res.records)) {
-          appState.scores = res.records;
-          renderScoresTable();
-        } else if (res && res.status === 'unauthorized') {
-          handleTeacherLogout();
-          alert('Session expired. Please log in again.');
-        }
-      } catch (err) {
-        console.warn('Pull error:', err);
-      } finally {
-        if (spinner) spinner.classList.remove('fa-spin');
-      }
-    }
-
-    function renderScoresTable() {
-      const tbody = document.getElementById('scores-table-body');
-      const filterVal = (document.getElementById('filter-classcode')?.value || '').trim().toUpperCase();
-
-      const filtered = appState.scores.filter(s => {
-        const studentCode = (s.classCode || '').toUpperCase();
-        const teacherCode = (appState.currentTeacher?.classCode || '').toUpperCase();
-
-        const matchesTeacher = studentCode === teacherCode || studentCode.startsWith(teacherCode + '-');
-        if (!matchesTeacher) return false;
-
-        if (!filterVal) return true;
-        return studentCode.includes(filterVal) || (s.studentName || '').toUpperCase().includes(filterVal) || (s.studentSection || '').toUpperCase().includes(filterVal);
+    if (!targetCode || rowCode === targetCode || rowCode.startsWith(targetCode + '-')) {
+      records.push({
+        timestamp: row[0] instanceof Date ? row[0].toISOString() : String(row[0] || ''),
+        studentName: String(row[1] || ''),
+        studentSection: String(row[2] || ''),
+        classCode: rowCode,
+        categoryTitle: String(row[4] || ''),
+        submode: String(row[5] || ''),
+        configDetails: String(row[6] || ''),
+        score: Number(row[7] || 0),
+        total: Number(row[8] || 0),
+        percentage: Number(row[9] || 0),
+        mastery: String(row[10] || ''),
+        questionDetails: String(row[11] || '[]')
       });
+    }
+  }
 
-      if (filtered.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="8" class="py-6 text-center text-slate-500 text-xs">No student records found under class code: <strong class="text-gold-400">${appState.currentTeacher?.classCode || 'None'}</strong>.</td></tr>`;
-        return;
+  // Return newest submissions first
+  return records.reverse();
+}
+
+/**
+ * Authenticated wrapper for fetching teacher gradebook records
+ */
+function fetchAuthorizedScores(params) {
+  const auth = verifyTeacherCredentials(params.username, params.password);
+  if (!auth) {
+    return { status: 'unauthorized', message: 'Invalid teacher credentials.' };
+  }
+  const records = queryScoresFromSheet(auth.teacher.classCode);
+  return { status: 'success', records: records };
+}
+
+/**
+ * Deletes a specific student submission after verifying teacher credentials
+ */
+function deleteStudentScore(params) {
+  const auth = verifyTeacherCredentials(params.username, params.password);
+  if (!auth) {
+    return { status: 'unauthorized', message: 'Authentication failed.' };
+  }
+
+  const targetStudent = String(params.studentName || '').trim();
+  const targetTime = String(params.timestamp || '').trim();
+  const teacherCode = auth.teacher.classCode;
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const { scoresSheet } = getOrCreateSheets();
+    const data = scoresSheet.getDataRange().getValues();
+
+    for (let i = data.length - 1; i >= 1; i--) {
+      const rowTime = data[i][0] instanceof Date ? data[i][0].toISOString() : String(data[i][0] || '').trim();
+      const rowName = String(data[i][1] || '').trim();
+      const rowCode = String(data[i][3] || '').trim().toUpperCase();
+
+      const belongsToTeacher = (rowCode === teacherCode || rowCode.startsWith(teacherCode + '-'));
+      if (belongsToTeacher && rowName === targetStudent && rowTime === targetTime) {
+        scoresSheet.deleteRow(i + 1);
+        return { status: 'success', message: 'Student record deleted.' };
       }
-
-      tbody.innerHTML = filtered.slice(0, 100).map(s => `
-        <tr class="hover:bg-navy-900/60 transition">
-          <td class="py-2.5 px-3 text-slate-400 whitespace-nowrap">${new Date(s.timestamp).toLocaleDateString()}</td>
-          <td class="py-2.5 px-3 font-bold text-white">${escapeHtml(s.studentName)}</td>
-          <td class="py-2.5 px-3 text-slate-300">${escapeHtml(s.studentSection)}</td>
-          <td class="py-2.5 px-3 text-center"><span class="px-1.5 py-0.5 rounded bg-gold-500/15 text-gold-300 font-mono font-bold text-[10px]">${escapeHtml(s.classCode)}</span></td>
-          <td class="py-2.5 px-3 text-slate-300">${escapeHtml(s.categoryTitle)} <span class="text-slate-500 text-[9px]">(${escapeHtml(s.submode)})</span></td>
-          <td class="py-2.5 px-3 text-center font-mono font-bold text-gold-400">${s.score}/${s.total}</td>
-          <td class="py-2.5 px-3 text-center font-mono font-bold text-emerald-400">${s.percentage}%</td>
-          <td class="py-2.5 px-3 text-center"><span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-slate-800 text-gold-300">${escapeHtml(s.mastery)}</span></td>
-        </tr>
-      `).join('');
     }
+    return { status: 'error', message: 'Matching student record not found.' };
+  } finally {
+    lock.releaseLock();
+  }
+}
 
-    function exportScoresToCSV() {
-      if (!appState.scores.length || !appState.currentTeacher) { 
-        alert('No authorized student records available to export.'); 
-        return; 
+/**
+ * ============================================================================
+ * TEACHER ACCOUNT MANAGEMENT ENDPOINTS
+ * ============================================================================
+ */
+
+/**
+ * Registers a new teacher account
+ */
+function registerTeacher(params) {
+  const fullName = String(params.fullName || '').trim();
+  const username = String(params.username || '').trim().toUpperCase();
+  const password = String(params.password || '').trim();
+  const classCode = (String(params.classCode || '').trim() || username).toUpperCase();
+  const sections = String(params.sections || '').trim();
+
+  if (!fullName || !username || !password) {
+    return { status: 'error', message: 'Full Name, Username, and Password are required.' };
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const { teachersSheet } = getOrCreateSheets();
+    const data = teachersSheet.getDataRange().getValues();
+
+    // Prevent duplicate usernames or class codes
+    for (let i = 1; i < data.length; i++) {
+      const existingUser = String(data[i][0] || '').trim().toUpperCase();
+      const existingCode = String(data[i][3] || '').trim().toUpperCase();
+      if (existingUser === username) {
+        return { status: 'error', message: 'Teacher Username is already taken.' };
       }
-      const headers = ['Timestamp', 'Student Name', 'Grade & Section', 'Class Code', 'Category', 'Submode', 'Score', 'Total', 'Accuracy %', 'Mastery'];
-      const rows = appState.scores.map(s => [
-        new Date(s.timestamp).toLocaleString(), 
-        s.studentName, 
-        s.studentSection, 
-        s.classCode, 
-        s.categoryTitle, 
-        s.submode, 
-        s.score, 
-        s.total, 
-        s.percentage + '%', 
-        s.mastery
-      ]);
-      const csv = [headers, ...rows].map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
-      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-      const link = document.createElement('a');
-      link.href = URL.createObjectURL(blob);
-      link.download = `PROJECT_PRIME_${appState.currentTeacher.classCode}_Gradebook.csv`;
-      link.click();
+      if (existingCode === classCode) {
+        return { status: 'error', message: 'Class Code is already in use by another teacher.' };
+      }
     }
 
-    function openCertificateModal(rec) {
-      document.getElementById('cert-student-name').textContent = rec.studentName;
-      document.getElementById('cert-student-section').textContent = rec.studentSection;
-      document.getElementById('cert-category').textContent = rec.categoryTitle;
-      document.getElementById('cert-details').textContent = rec.submode;
-      document.getElementById('cert-score').textContent = `${rec.score} / ${rec.total}`;
-      document.getElementById('cert-accuracy').textContent = `${rec.percentage}%`;
-      document.getElementById('cert-rating').textContent = rec.mastery;
-      document.getElementById('cert-code').textContent = rec.classCode;
-      document.getElementById('cert-date').textContent = new Date(rec.timestamp).toLocaleDateString();
-      document.getElementById('modal-certificate').classList.remove('hidden');
+    const passHash = hashPassword(password);
+    teachersSheet.appendRow([
+      username,
+      passHash,
+      fullName,
+      classCode,
+      sections,
+      new Date().toISOString()
+    ]);
+
+    return {
+      status: 'success',
+      teacher: {
+        username: username,
+        fullName: fullName,
+        classCode: classCode,
+        sections: sections
+      }
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Authenticates an existing teacher
+ */
+function loginTeacher(username, password) {
+  const auth = verifyTeacherCredentials(username, password);
+  if (!auth) {
+    return { status: 'error', message: 'Invalid username or password.' };
+  }
+  return {
+    status: 'success',
+    teacher: auth.teacher
+  };
+}
+
+/**
+ * Updates teacher profile details and optionally changes password
+ */
+function updateTeacherProfile(params) {
+  const auth = verifyTeacherCredentials(params.username, params.currentPassword);
+  if (!auth) {
+    return { status: 'error', message: 'Current password is incorrect.' };
+  }
+
+  const newFullName = String(params.fullName || auth.teacher.fullName).trim();
+  const newClassCode = String(params.classCode || auth.teacher.classCode).trim().toUpperCase();
+  const newSections = String(params.sections !== undefined ? params.sections : auth.teacher.sections).trim();
+  const newPassword = String(params.newPassword || '').trim();
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const { teachersSheet } = getOrCreateSheets();
+    const data = teachersSheet.getDataRange().getValues();
+
+    // Ensure new class code doesn't collide with another teacher
+    for (let i = 1; i < data.length; i++) {
+      if ((i + 1) !== auth.rowIndex) {
+        const otherCode = String(data[i][3] || '').trim().toUpperCase();
+        if (otherCode === newClassCode) {
+          return { status: 'error', message: 'That Class Code is already assigned to another teacher.' };
+        }
+      }
     }
 
-    function closeCertificateModal() {
-      document.getElementById('modal-certificate').classList.add('hidden');
-      switchTab('home');
+    const updatedHash = newPassword ? hashPassword(newPassword) : data[auth.rowIndex - 1][1];
+    teachersSheet.getRange(auth.rowIndex, 2, 1, 4).setValues([[
+      updatedHash,
+      newFullName,
+      newClassCode,
+      newSections
+    ]]);
+
+    return {
+      status: 'success',
+      teacher: {
+        username: auth.teacher.username,
+        fullName: newFullName,
+        classCode: newClassCode,
+        sections: newSections
+      }
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Permanently deletes a teacher account and all student records tied to their class code
+ */
+function deleteTeacherAccount(params) {
+  const auth = verifyTeacherCredentials(params.username, params.password);
+  if (!auth) {
+    return { status: 'error', message: 'Password verification failed.' };
+  }
+
+  const teacherCode = auth.teacher.classCode;
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const { scoresSheet, teachersSheet } = getOrCreateSheets();
+
+    // 1. Delete all student scores under this teacher's class code
+    const scoreData = scoresSheet.getDataRange().getValues();
+    for (let i = scoreData.length - 1; i >= 1; i--) {
+      const rowCode = String(scoreData[i][3] || '').trim().toUpperCase();
+      if (rowCode === teacherCode || rowCode.startsWith(teacherCode + '-')) {
+        scoresSheet.deleteRow(i + 1);
+      }
     }
 
-    function renderGuides() {
-      document.getElementById('guides-container').innerHTML = STUDY_GUIDES.map(g => `
-        <div class="glass-panel p-3.5 rounded-2xl space-y-1.5">
-          <h3 class="text-sm font-bold text-gold-400">${g.title}</h3>
-          <ul class="list-disc list-inside text-xs text-slate-300 space-y-1 leading-relaxed">
-            ${g.rules.map(r => `<li>${r}</li>`).join('')}
-          </ul>
-        </div>
-      `).join('');
-    }
+    // 2. Delete the teacher row
+    teachersSheet.deleteRow(auth.rowIndex);
 
-    function escapeHtml(str) {
-      return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-    }
-  </script>
-</body>
-</html>
+    return { status: 'success', message: 'Teacher account and associated records permanently deleted.' };
+  } finally {
+    lock.releaseLock();
+  }
+}
