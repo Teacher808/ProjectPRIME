@@ -105,6 +105,17 @@
       color: #b45309;
     }
 
+    /* Interactive Question Whiteboard Styling */
+    #question-whiteboard-canvas {
+      touch-action: none;
+      cursor: crosshair;
+      background-color: #ffffff;
+      background-image:
+        linear-gradient(to right, rgba(217, 119, 6, 0.11) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(217, 119, 6, 0.11) 1px, transparent 1px);
+      background-size: 20px 20px;
+    }
+
     @media print {
       body * { visibility: hidden; }
       #certificate-print-area, #certificate-print-area * { visibility: visible; }
@@ -514,7 +525,7 @@
         </div>
       </section>
 
-      <!-- 3. COMPACT ZERO-SCROLL QUIZ VIEW -->
+      <!-- 3. COMPACT ZERO-SCROLL QUIZ VIEW WITH INTEGRATED WHITEBOARD -->
       <section id="view-quiz" class="hidden flex flex-col justify-between max-w-xl mx-auto space-y-2.5">
         <div class="light-glass px-3 py-2 rounded-xl flex items-center justify-between text-xs border border-amber-200">
           <div class="flex items-center gap-1.5 truncate">
@@ -523,6 +534,10 @@
             <span class="text-slate-700 font-semibold truncate" id="quiz-cat-name">Rational Fractions</span>
           </div>
           <div class="flex items-center gap-2 shrink-0">
+            <button type="button" id="btn-toggle-whiteboard" onclick="toggleQuestionWhiteboard()" class="px-2 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-[10px] font-bold flex items-center gap-1 transition shadow-sm" title="Toggle Interactive Scratchpad Whiteboard">
+              <i class="fa-solid fa-chalkboard text-amber-700"></i>
+              <span id="wb-toggle-label">Scratchpad</span>
+            </button>
             <div class="flex items-center gap-1" id="quiz-chances-container"></div>
             <span class="text-[11px] text-slate-600 font-mono font-bold" id="quiz-score-preview">Score: 0</span>
           </div>
@@ -532,6 +547,52 @@
           <div class="text-[10px] uppercase tracking-wider text-amber-700 font-bold mb-1" id="quiz-problem-submode">Solve Equation</div>
           <div id="quiz-problem-display" class="font-mono text-2xl sm:text-3xl md:text-4xl font-black text-slate-900 tracking-wider my-2 break-words select-all">1/2 + 3/4 = ?</div>
           <div id="quiz-problem-tip" class="text-[11px] text-slate-500 italic">Type answer (fractions as a/b or -a/b, mixed as w a/b).</div>
+        </div>
+
+        <!-- INTERACTIVE QUESTION WHITEBOARD (PER-QUESTION SCRATCHPAD FOR ALL DOMAINS) -->
+        <div id="quiz-whiteboard-panel" class="light-glass p-2.5 rounded-2xl border border-amber-300 space-y-2 shadow-md">
+          <div class="flex flex-wrap items-center justify-between gap-1.5 border-b border-amber-200/80 pb-1.5">
+            <div class="flex items-center gap-1.5">
+              <span class="text-[10px] font-bold uppercase tracking-wider text-amber-800 flex items-center gap-1">
+                <i class="fa-solid fa-pen-nib text-amber-600"></i> Solution Whiteboard
+              </span>
+              <span id="wb-question-badge" class="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300">Q1</span>
+            </div>
+
+            <!-- Drawing Tools & Colors -->
+            <div class="flex items-center gap-1">
+              <button type="button" id="wb-tool-pen" onclick="setWhiteboardTool('pen')" class="px-2 py-1 rounded-lg text-[10px] font-bold gold-btn flex items-center gap-1" title="Pen Tool">
+                <i class="fa-solid fa-pen"></i>
+              </button>
+              <button type="button" id="wb-tool-eraser" onclick="setWhiteboardTool('eraser')" class="px-2 py-1 rounded-lg text-[10px] font-bold light-btn flex items-center gap-1" title="Eraser Tool">
+                <i class="fa-solid fa-eraser"></i>
+              </button>
+
+              <div class="h-4 w-px bg-amber-200 mx-0.5"></div>
+
+              <button type="button" onclick="setWhiteboardColor('#0f172a', this)" class="wb-color-btn w-4 h-4 rounded-full bg-slate-900 ring-2 ring-offset-1 ring-amber-500 transition" title="Ink Black"></button>
+              <button type="button" onclick="setWhiteboardColor('#b45309', this)" class="wb-color-btn w-4 h-4 rounded-full bg-amber-700 transition" title="Amber Gold"></button>
+              <button type="button" onclick="setWhiteboardColor('#1d4ed8', this)" class="wb-color-btn w-4 h-4 rounded-full bg-blue-700 transition" title="Cobalt Blue"></button>
+              <button type="button" onclick="setWhiteboardColor('#dc2626', this)" class="wb-color-btn w-4 h-4 rounded-full bg-red-600 transition" title="Crimson Red"></button>
+
+              <div class="h-4 w-px bg-amber-200 mx-0.5"></div>
+
+              <button type="button" onclick="undoWhiteboardStroke()" class="px-2 py-1 rounded-lg text-[10px] font-bold light-btn" title="Undo Last Stroke">
+                <i class="fa-solid fa-rotate-left"></i>
+              </button>
+              <button type="button" onclick="clearCurrentWhiteboard()" class="px-2 py-1 rounded-lg text-[10px] font-bold bg-red-50 hover:bg-red-100 text-red-700 border border-red-300 transition" title="Clear Scratchpad">
+                <i class="fa-solid fa-trash-can"></i>
+              </button>
+            </div>
+          </div>
+
+          <!-- Responsive Drawing Canvas Container -->
+          <div id="wb-canvas-wrapper" class="w-full h-36 sm:h-44 rounded-xl overflow-hidden border border-amber-200 relative shadow-inner">
+            <canvas id="question-whiteboard-canvas" class="w-full h-full block"></canvas>
+            <span id="wb-placeholder-hint" class="pointer-events-none absolute inset-0 flex items-center justify-center text-[11px] text-slate-400 font-medium select-none">
+              Draw or write your step-by-step calculations here...
+            </span>
+          </div>
         </div>
 
         <div id="quiz-feedback-box" class="hidden p-3 rounded-xl text-xs font-medium border transition-all duration-300"></div>
@@ -1299,6 +1360,194 @@
       currentTeacher: null
     };
 
+    // --- INTERACTIVE PER-QUESTION WHITEBOARD ENGINE ---
+    const whiteboardState = {
+      visible: true,
+      tool: 'pen',
+      color: '#0f172a',
+      lineWidth: 2.5,
+      isDrawing: false,
+      currentStroke: null,
+      strokesByQuestion: {}, // Stores vector strokes keyed by question index (0, 1, 2...)
+      ctx: null,
+      canvas: null
+    };
+
+    function initQuestionWhiteboard() {
+      const canvas = document.getElementById('question-whiteboard-canvas');
+      if (!canvas) return;
+      whiteboardState.canvas = canvas;
+      whiteboardState.ctx = canvas.getContext('2d');
+
+      const getCoords = (e) => {
+        const rect = canvas.getBoundingClientRect();
+        const clientX = e.touches && e.touches.length ? e.touches[0].clientX : e.clientX;
+        const clientY = e.touches && e.touches.length ? e.touches[0].clientY : e.clientY;
+        return {
+          x: (clientX - rect.left) / rect.width,
+          y: (clientY - rect.top) / rect.height
+        };
+      };
+
+      const startStroke = (e) => {
+        if (e.cancelable) e.preventDefault();
+        whiteboardState.isDrawing = true;
+        const pt = getCoords(e);
+        const qIdx = appState.quiz.currentIndex;
+        if (!whiteboardState.strokesByQuestion[qIdx]) {
+          whiteboardState.strokesByQuestion[qIdx] = [];
+        }
+        whiteboardState.currentStroke = {
+          tool: whiteboardState.tool,
+          color: whiteboardState.color,
+          width: whiteboardState.tool === 'eraser' ? 18 : whiteboardState.lineWidth,
+          points: [pt]
+        };
+        whiteboardState.strokesByQuestion[qIdx].push(whiteboardState.currentStroke);
+        updateWhiteboardPlaceholder();
+        redrawQuestionWhiteboard();
+      };
+
+      const moveStroke = (e) => {
+        if (!whiteboardState.isDrawing || !whiteboardState.currentStroke) return;
+        if (e.cancelable) e.preventDefault();
+        const pt = getCoords(e);
+        whiteboardState.currentStroke.points.push(pt);
+        redrawQuestionWhiteboard();
+      };
+
+      const endStroke = () => {
+        whiteboardState.isDrawing = false;
+        whiteboardState.currentStroke = null;
+      };
+
+      canvas.addEventListener('mousedown', startStroke);
+      canvas.addEventListener('mousemove', moveStroke);
+      window.addEventListener('mouseup', endStroke);
+
+      canvas.addEventListener('touchstart', startStroke, { passive: false });
+      canvas.addEventListener('touchmove', moveStroke, { passive: false });
+      canvas.addEventListener('touchend', endStroke);
+
+      window.addEventListener('resize', () => {
+        if (appState.activeTab === 'quiz' && whiteboardState.visible) {
+          resizeQuestionWhiteboard();
+        }
+      });
+    }
+
+    function resizeQuestionWhiteboard() {
+      const canvas = whiteboardState.canvas;
+      const wrapper = document.getElementById('wb-canvas-wrapper');
+      if (!canvas || !wrapper) return;
+      const dpr = window.devicePixelRatio || 1;
+      const rect = wrapper.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return;
+      canvas.width = Math.floor(rect.width * dpr);
+      canvas.height = Math.floor(rect.height * dpr);
+      redrawQuestionWhiteboard();
+    }
+
+    function redrawQuestionWhiteboard() {
+      const canvas = whiteboardState.canvas;
+      const ctx = whiteboardState.ctx;
+      if (!canvas || !ctx) return;
+
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      const qIdx = appState.quiz.currentIndex;
+      const strokes = whiteboardState.strokesByQuestion[qIdx] || [];
+      const dpr = window.devicePixelRatio || 1;
+
+      for (const s of strokes) {
+        if (!s.points || s.points.length === 0) continue;
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.lineWidth = s.width * dpr;
+
+        if (s.tool === 'eraser') {
+          ctx.globalCompositeOperation = 'destination-out';
+          ctx.strokeStyle = 'rgba(0,0,0,1)';
+        } else {
+          ctx.globalCompositeOperation = 'source-over';
+          ctx.strokeStyle = s.color;
+        }
+
+        ctx.beginPath();
+        const p0 = s.points[0];
+        ctx.moveTo(p0.x * canvas.width, p0.y * canvas.height);
+
+        if (s.points.length === 1) {
+          ctx.lineTo(p0.x * canvas.width + 0.1, p0.y * canvas.height + 0.1);
+        } else {
+          for (let i = 1; i < s.points.length; i++) {
+            const p = s.points[i];
+            ctx.lineTo(p.x * canvas.width, p.y * canvas.height);
+          }
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
+      updateWhiteboardPlaceholder();
+    }
+
+    function updateWhiteboardPlaceholder() {
+      const placeholder = document.getElementById('wb-placeholder-hint');
+      if (!placeholder) return;
+      const qIdx = appState.quiz.currentIndex;
+      const strokes = whiteboardState.strokesByQuestion[qIdx] || [];
+      placeholder.classList.toggle('hidden', strokes.length > 0);
+    }
+
+    function toggleQuestionWhiteboard() {
+      whiteboardState.visible = !whiteboardState.visible;
+      const panel = document.getElementById('quiz-whiteboard-panel');
+      const btn = document.getElementById('btn-toggle-whiteboard');
+      if (panel) panel.classList.toggle('hidden', !whiteboardState.visible);
+      if (btn) {
+        btn.className = whiteboardState.visible
+          ? 'px-2 py-1 rounded-lg bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-[10px] font-bold flex items-center gap-1 transition shadow-sm'
+          : 'px-2 py-1 rounded-lg light-btn text-[10px] font-bold flex items-center gap-1 transition shadow-sm';
+      }
+      if (whiteboardState.visible) {
+        setTimeout(resizeQuestionWhiteboard, 10);
+      }
+    }
+
+    function setWhiteboardTool(tool) {
+      whiteboardState.tool = tool;
+      const penBtn = document.getElementById('wb-tool-pen');
+      const eraserBtn = document.getElementById('wb-tool-eraser');
+      if (penBtn) penBtn.className = `px-2 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1 ${tool === 'pen' ? 'gold-btn' : 'light-btn'}`;
+      if (eraserBtn) eraserBtn.className = `px-2 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1 ${tool === 'eraser' ? 'gold-btn' : 'light-btn'}`;
+    }
+
+    function setWhiteboardColor(hexColor, btnEl) {
+      whiteboardState.color = hexColor;
+      setWhiteboardTool('pen');
+      document.querySelectorAll('.wb-color-btn').forEach(b => {
+        b.classList.remove('ring-2', 'ring-offset-1', 'ring-amber-500');
+      });
+      if (btnEl) {
+        btnEl.classList.add('ring-2', 'ring-offset-1', 'ring-amber-500');
+      }
+    }
+
+    function undoWhiteboardStroke() {
+      const qIdx = appState.quiz.currentIndex;
+      const strokes = whiteboardState.strokesByQuestion[qIdx];
+      if (strokes && strokes.length > 0) {
+        strokes.pop();
+        redrawQuestionWhiteboard();
+      }
+    }
+
+    function clearCurrentWhiteboard() {
+      const qIdx = appState.quiz.currentIndex;
+      whiteboardState.strokesByQuestion[qIdx] = [];
+      redrawQuestionWhiteboard();
+    }
+
     let deferredPrompt;
 
     window.addEventListener('beforeinstallprompt', (e) => {
@@ -1347,6 +1596,7 @@
     window.addEventListener('DOMContentLoaded', () => {
       injectManifest();
       initAnimatedMathCanvas();
+      initQuestionWhiteboard();
       loadSavedState();
       renderCategoriesGrid();
       renderGuides();
@@ -1524,6 +1774,9 @@
 
       if (tabName === 'scores') {
         updateScoresViewSecurity();
+      }
+      if (tabName === 'quiz' && whiteboardState.visible) {
+        setTimeout(resizeQuestionWhiteboard, 20);
       }
       window.scrollTo(0, 0);
     }
@@ -1893,6 +2146,59 @@
       const d = Math.max(1, Math.min(10, digits));
       if (d === 1) return randInt(1, 9);
       return randInt(Math.pow(10, d - 1), Math.pow(10, d) - 1);
+    }
+
+    /**
+     * Generates a closely matched sample problem and step-by-step worked solution
+     * that mirrors the exact structure, submode, and operation of the active question
+     * without revealing the active question's answer.
+     */
+    function generateRelatedSampleSolution(domainId, cfg, qObj) {
+      let sample = null;
+      const targetSubmode = qObj.submode || '';
+      const targetFormat = qObj.questionType || 'supply';
+
+      // Extract the operator(s) present in the current question so the sample uses the exact same operation
+      const detectedOps = [];
+      if (qObj.display.includes('+')) detectedOps.push('+');
+      if (qObj.display.includes('−') || /\s-\s/.test(qObj.display)) detectedOps.push('-');
+      if (qObj.display.includes('×') || qObj.display.includes('·')) detectedOps.push('*');
+      if (qObj.display.includes('÷') || (domainId !== 'fractions' && qObj.display.includes('/'))) detectedOps.push('/');
+
+      const narrowedCfg = {
+        ...cfg,
+        operations: detectedOps.length > 0 ? detectedOps : cfg.operations,
+        wordedFormat: targetFormat === 'tf' ? 'supply' : targetFormat
+      };
+
+      for (let attempt = 0; attempt < 25; attempt++) {
+        const candidate = generateQuestionForDomain(domainId, narrowedCfg);
+        if (!candidate || candidate.display === qObj.display || candidate.answer === qObj.answer) continue;
+
+        if (targetSubmode && candidate.submode === targetSubmode) {
+          sample = candidate;
+          break;
+        }
+        if (!sample) {
+          sample = candidate;
+        }
+      }
+
+      if (!sample) {
+        sample = generateQuestionForDomain(domainId, narrowedCfg);
+      }
+
+      // Clean the sample problem text so it reads cleanly as a worked example
+      let cleanProblem = sample.display
+        .replace(/\s*=\s*\?\s*$/, '')
+        .replace(/\n\nStatement:.*$/s, '')
+        .trim();
+
+      return {
+        problem: cleanProblem,
+        answer: sample.answer,
+        steps: sample.hint || `Apply the same rule step-by-step to obtain ${sample.answer}.`
+      };
     }
 
     function generateQuestionForDomain(domainId, cfg, usedSignatures = null) {
@@ -3319,20 +3625,20 @@
               } else {
                 const paid = 20.00; const ans = parseFloat((paid - p1).toFixed(2));
                 scenarioId = 'w_dec_h_sub';
-                story = `${person} paid $20.00 for a science workbook priced at $${p1.toFixed(2)}. How much change should ${person} receive (enter number without $)?`;
+                story = `${person} paid $20.00 for a science workbook priced at $${p1.toFixed(2)}. How much change should ${person} receive (without $)?`;
                 answer = String(ans); hint = `20.00 − ${p1.toFixed(2)} = ${ans}.`;
-                distractors = [String(parseFloat((ans + 1).toFixed(2))), String(parseFloat((ans - 0.5).toFixed(2))), String(p1)];
+                distractors = [String(parseFloat((paid + p1).toFixed(2))), String(parseFloat((ans + 1.0).toFixed(2))), String(parseFloat((10 - p1).toFixed(2)))];
               }
               subLabel = `Decimal Operations • Hundredths`;
             } else {
-              const d1 = parseFloat((randInt(20, 60) / 10).toFixed(1));
-              const d2 = parseFloat((randInt(15, 45) / 10).toFixed(1));
-              const d3 = parseFloat((randInt(10, 30) / 10).toFixed(1));
+              const d1 = parseFloat((randInt(15, 45) / 10).toFixed(1));
+              const d2 = parseFloat((randInt(12, 35) / 10).toFixed(1));
+              const d3 = parseFloat((randInt(5, 20) / 10).toFixed(1));
               const ans = parseFloat((d1 + d2 - d3).toFixed(1));
               scenarioId = 'w_dec_mt_1';
-              story = `A chef mixed ${d1} L of broth and ${d2} L of tomato sauce, then ladled out ${d3} L for tasting. How many liters remain in the pot?`;
+              story = `A chemist pours ${d1} mL of solution A and ${d2} mL of solution B into a beaker, then extracts ${d3} mL for testing. How many milliliters remain in the beaker?`;
               answer = String(ans); hint = `${d1} + ${d2} − ${d3} = ${ans}.`;
-              distractors = [String(parseFloat((d1 + d2 + d3).toFixed(1))), String(parseFloat((ans + 0.5).toFixed(1))), String(Math.round(ans))];
+              distractors = [String(parseFloat((d1 + d2 + d3).toFixed(1))), String(parseFloat((ans + 0.5).toFixed(1))), String(parseFloat((d1 + d2).toFixed(1)))];
               subLabel = `Decimal Operations • Multi-Term`;
             }
           }
@@ -3341,57 +3647,57 @@
           else if (concept === 'exponents') {
             const subPool = ['product', 'quotient', 'power_power', 'power_product', 'power_quotient', 'negative', 'zero'];
             const sub = subChoice === 'mixed' ? pick(subPool) : subChoice;
-            const e1 = randInt(2, 5); const e2 = randInt(2, 4);
+            const v = pick(['x', 'a', 'n', 'b']);
 
             if (sub === 'product') {
-              const ans = `${e1 + e2}`;
+              const e1 = randInt(2, 6); const e2 = randInt(2, 6);
               scenarioId = 'w_exp_prod';
-              story = `A bacterial colony grows by a factor of 2^${e1} on Day 1 and 2^${e2} on Day 2. Using the Product Rule, what is the combined exponent of 2 (i.e., find n in 2ⁿ)?`;
-              answer = ans; hint = `Product Rule: 2^${e1} · 2^${e2} = 2^(${e1}+${e2}) = 2^${e1 + e2}. Exponent is ${ans}.`;
-              distractors = [String(e1 * e2), String(Math.abs(e1 - e2)), String(e1 + e2 + 1)];
-              subLabel = `Exponents • Product Rule`;
+              story = `A rectangular solar panel has length ${v}^${e1} meters and width ${v}^${e2} meters. Using the Product Rule, write its area expression.`;
+              answer = `${v}^${e1 + e2}`; hint = `Add exponents: ${v}^(${e1}+${e2}) = ${v}^${e1 + e2}.`;
+              distractors = [`${v}^${e1 * e2}`, `2${v}^${e1 + e2}`, `${v}^${Math.abs(e1 - e2) || 1}`];
+              subLabel = `Laws of Exponents • Product Rule`;
             } else if (sub === 'quotient') {
-              const top = e1 + e2 + 2; const ans = `${top - e2}`;
+              const e1 = randInt(6, 12); const e2 = randInt(2, e1 - 1);
               scenarioId = 'w_exp_quot';
-              story = `A data server stores 10^${top} bytes and transfers 10^${e2} bytes per packet. Using the Quotient Rule, what is the exponent of 10 for the number of packets (10ⁿ)?`;
-              answer = ans; hint = `Quotient Rule: 10^${top} / 10^${e2} = 10^(${top}−${e2}) = 10^${ans}.`;
-              distractors = [String(top + e2), String(Math.floor(top / e2)), String(Number(ans) + 1)];
-              subLabel = `Exponents • Quotient Rule`;
+              story = `A supercomputer processes ${v}^${e1} data packets across ${v}^${e2} parallel nodes. Simplify (${v}^${e1}) / (${v}^${e2}) using the Quotient Rule.`;
+              answer = `${v}^${e1 - e2}`; hint = `Subtract exponents: ${e1} − ${e2} = ${e1 - e2}.`;
+              distractors = [`${v}^${e1 + e2}`, `${v}^${Math.floor(e1 / e2) || 1}`, `1/${v}^${e1 - e2}`];
+              subLabel = `Laws of Exponents • Quotient Rule`;
             } else if (sub === 'power_power') {
-              const ans = `${e1 * e2}`;
+              const e1 = randInt(2, 5); const e2 = randInt(2, 4);
               scenarioId = 'w_exp_pp';
-              story = `A cubic storage unit has volume (x^${e1})^${e2}. Applying the Power of a Power Rule, what is the simplified exponent of x?`;
-              answer = ans; hint = `Power of a Power Rule: (x^${e1})^${e2} = x^(${e1}×${e2}) = x^${ans}.`;
-              distractors = [String(e1 + e2), String(Math.pow(e1, e2)), String(Number(ans) + 2)];
-              subLabel = `Exponents • Power of a Power`;
+              story = `A cubic storage cell has side length ${v}^${e1} units, giving volume (${v}^${e1})^${e2}. Apply the Power of a Power Rule to simplify.`;
+              answer = `${v}^${e1 * e2}`; hint = `Multiply exponents: ${e1} × ${e2} = ${e1 * e2}.`;
+              distractors = [`${v}^${e1 + e2}`, `${e2}${v}^${e1}`, `${v}^${e1 * e2 + 1}`];
+              subLabel = `Laws of Exponents • Power of Power`;
             } else if (sub === 'power_product') {
-              const c = randInt(2, 4); const ans = `${Math.pow(c, e2)}x^${e2}`;
+              const c = randInt(2, 4); const e = randInt(2, 3);
               scenarioId = 'w_exp_pprod';
-              story = `A square garden plot has side length (${c}x) meters, or in ${e2}D hyper-volume (${c}x)^${e2}. Expand (${c}x)^${e2} using the Power of a Product Rule.`;
-              answer = ans; hint = `Raise both ${c} and x to power ${e2}: ${c}^${e2}x^${e2} = ${ans}.`;
-              distractors = [`${c * e2}x^${e2}`, `${c}x^${e2}`, `${Math.pow(c, e2)}x`];
-              subLabel = `Exponents • Power of a Product`;
+              story = `A square garden plot has side length ${c}${v} meters. Expand its area expression (${c}${v})^${e} using the Power of a Product Rule.`;
+              answer = `${Math.pow(c, e)}${v}^${e}`; hint = `Raise both ${c} and ${v} to power ${e}: ${Math.pow(c, e)}${v}^${e}.`;
+              distractors = [`${c}${v}^${e}`, `${c * e}${v}^${e}`, `${Math.pow(c, e)}${v}`];
+              subLabel = `Laws of Exponents • Power of Product`;
             } else if (sub === 'power_quotient') {
-              const ans = `a^${e2}/b^${e2}`;
+              const v2 = pick(['y', 'q', 'd']); const e = randInt(2, 4);
               scenarioId = 'w_exp_pquot';
-              story = `A scale model shrinks dimensions by the ratio (a/b)^${e2}. Write the expanded expression using the Power of a Quotient Rule.`;
-              answer = ans; hint = `Apply exponent ${e2} to numerator and denominator: a^${e2}/b^${e2}.`;
-              distractors = [`a^${e2}/b`, `a/b^${e2}`, `(a/b)${e2}`];
-              subLabel = `Exponents • Power of a Quotient`;
+              story = `A scaling factor of (${v}/${v2}) is applied ${e} times in a geometric model: (${v}/${v2})^${e}. Simplify using the Power of a Quotient Rule.`;
+              answer = `${v}^${e}/${v2}^${e}`; hint = `Raise both numerator and denominator to ${e}: ${v}^${e}/${v2}^${e}.`;
+              distractors = [`${v}^${e}/${v2}`, `${v}/${v2}^${e}`, `${e}${v}/${e}${v2}`];
+              subLabel = `Laws of Exponents • Power of Quotient`;
             } else if (sub === 'negative') {
-              const ans = `1/x^${e1}`;
+              const e = randInt(2, 7);
               scenarioId = 'w_exp_neg';
-              story = `In physics, light intensity follows the inverse power law x^(-${e1}). Rewrite x^(-${e1}) using only positive exponents.`;
-              answer = ans; hint = `Negative Exponent Rule: x^(-${e1}) = 1/x^${e1}.`;
-              distractors = [`-x^${e1}`, `x^${e1}`, `-1/x^${e1}`];
-              subLabel = `Exponents • Negative Rule`;
+              story = `A microscopic wavelength is written as ${v}^(-${e}) meters. Rewrite this expression with a positive exponent.`;
+              answer = `1/${v}^${e}`; hint = `Negative Exponent Rule: ${v}^(-${e}) = 1/${v}^${e}.`;
+              distractors = [`-${v}^${e}`, `${v}^${e}`, `1/${v}^(-${e})`];
+              subLabel = `Laws of Exponents • Negative Exponent`;
             } else {
-              const baseVal = randInt(5, 25);
+              const c = randInt(3, 25);
               scenarioId = 'w_exp_zero';
-              story = `At time t = 0, a population formula evaluates (${baseVal}x)⁰. What is the exact numeric value of this expression?`;
-              answer = '1'; hint = `Zero Exponent Rule: any non-zero base raised to 0 equals 1.`;
-              distractors = ['0', String(baseVal), '-1'];
-              subLabel = `Exponents • Zero Rule`;
+              story = `In a physics calibration formula, the term (${c}${v})^0 appears where ${v} ≠ 0. Evaluate this expression using the Zero Exponent Rule.`;
+              answer = `1`; hint = `Any non-zero base raised to the power 0 equals 1.`;
+              distractors = [`0`, `${c}`, `${c}${v}`];
+              subLabel = `Laws of Exponents • Zero Exponent`;
             }
           }
 
@@ -3400,55 +3706,43 @@
             const subPool = ['sqrt', 'cbrt', '4th', 'simp', 'arith'];
             const sub = subChoice === 'mixed' ? pick(subPool) : subChoice;
 
-            if (sub === 'sqrt') {
-              const side = diff === 'easy' ? randInt(4, 10) : (diff === 'average' ? randInt(11, 16) : randInt(17, 25));
-              const area = side * side;
-              const ctx = pick([
-                { id: 'w_rad_sq1', text: `A square solar panel has an area of ${area} square decimeters. What is the length of one side (√${area}) in decimeters?` },
-                { id: 'w_rad_sq2', text: `An origami sheet is a perfect square covering ${area} cm². Find the length of each edge.` }
-              ]);
-              scenarioId = ctx.id; story = ctx.text; answer = String(side);
-              hint = `Take the square root: √${area} = ${side}.`;
-              distractors = [String(Math.floor(area / 2)), String(side + 2), String(Math.max(1, side - 2))];
-              subLabel = `Radicals • Square Roots`;
-            } else if (sub === 'cbrt') {
-              const edge = randInt(2, 7); const vol = edge * edge * edge;
-              scenarioId = 'w_rad_cb1';
-              story = `A cubic aquarium holds ${vol} cubic feet of water. What is the edge length (³√${vol}) of the aquarium in feet?`;
-              answer = String(edge); hint = `Take the cube root: ³√${vol} = ${edge} because ${edge}³ = ${vol}.`;
-              distractors = [String(Math.floor(vol / 3)), String(edge + 1), String(edge * 2)];
-              subLabel = `Radicals • Cube Roots`;
-            } else if (sub === '4th') {
-              const root = randInt(2, 4); const val = Math.pow(root, 4);
-              scenarioId = 'w_rad_4th1';
-              story = `A geometric scaling factor satisfies x⁴ = ${val}. Find the principal 4th root (⁴√${val}).`;
-              answer = String(root); hint = `${root}⁴ = ${val}, so ⁴√${val} = ${root}.`;
-              distractors = [String(root * 2), String(Math.floor(val / 4)), String(root + 1)];
-              subLabel = `Radicals • 4th Roots`;
-            } else if (sub === 'simp') {
-              const out = randInt(2, 6); const inn = pick([2, 3, 5, 6]); const rad = out * out * inn;
-              scenarioId = 'w_rad_simp1';
-              story = `The diagonal of a rectangular courtyard measures √${rad} meters. Express √${rad} in simplest radical form.`;
+            if (sub === 'sqrt' || sub === 'simp') {
+              const out = randInt(2, 7); const inn = pick([2, 3, 5, 6]); const rad = out * out * inn;
+              scenarioId = 'w_rad_sqrt';
+              story = `A square park has an area of ${rad} square meters, so its side length is √${rad} meters. Simplify √${rad} completely.`;
               answer = `${out}√${inn}`; hint = `√${rad} = √(${out * out} × ${inn}) = ${out}√${inn}.`;
-              distractors = [`${inn}√${out}`, `${out * 2}√${inn}`, `${out}√${inn * 2}`];
-              subLabel = `Radicals • Simplifying`;
+              distractors = [`${inn}√${out}`, `${out * out}√${inn}`, `${out + inn}√${inn}`];
+              subLabel = `Roots & Radicals • Square Root`;
+            } else if (sub === 'cbrt') {
+              const out = randInt(2, 4); const inn = pick([2, 3, 5]); const rad = Math.pow(out, 3) * inn;
+              scenarioId = 'w_rad_cbrt';
+              story = `A cubic tank has a volume of ${rad} cubic meters, giving an edge length of ³√${rad} meters. Simplify ³√${rad}.`;
+              answer = `${out}³√${inn}`; hint = `³√${rad} = ³√(${Math.pow(out, 3)} × ${inn}) = ${out}³√${inn}.`;
+              distractors = [`${out}√${inn}`, `${inn}³√${out}`, `${out * 3}³√${inn}`];
+              subLabel = `Roots & Radicals • Cube Root`;
+            } else if (sub === '4th') {
+              const out = randInt(2, 3); const inn = pick([2, 3, 5]); const rad = Math.pow(out, 4) * inn;
+              scenarioId = 'w_rad_4th';
+              story = `Simplify the 4th-root expression ⁴√${rad} representing a 4-dimensional scaling constant.`;
+              answer = `${out}⁴√${inn}`; hint = `⁴√${rad} = ⁴√(${Math.pow(out, 4)} × ${inn}) = ${out}⁴√${inn}.`;
+              distractors = [`${out}√${inn}`, `${out * 4}⁴√${inn}`, `${inn}⁴√${out}`];
+              subLabel = `Roots & Radicals • 4th Root`;
             } else {
+              const inn = pick([2, 3, 5, 7]); const c1 = randInt(2, 7); const c2 = randInt(2, 6);
               const op = pickOp(['+', '-']);
-              const c1 = randInt(3, 8); const c2 = randInt(2, 6); const inn = pick([2, 3, 5]);
               if (op === '+') {
-                const ans = `${c1 + c2}√${inn}`;
-                scenarioId = 'w_rad_ar_add';
-                story = `Two hiking trails measure ${c1}√${inn} km and ${c2}√${inn} km. What is their combined length in simplest radical form?`;
-                answer = ans; hint = `Combine like radicals: (${c1} + ${c2})√${inn} = ${ans}.`;
-                distractors = [`${c1 + c2}√${inn * 2}`, `${c1 * c2}√${inn}`, `${Math.abs(c1 - c2)}√${inn}`];
+                scenarioId = 'w_rad_arith_add';
+                story = `${person} measures two adjacent garden borders of lengths ${c1}√${inn} meters and ${c2}√${inn} meters. What is their combined length?`;
+                answer = `${c1 + c2}√${inn}`; hint = `Combine like radicals: (${c1} + ${c2})√${inn} = ${c1 + c2}√${inn}.`;
+                distractors = [`${c1 + c2}√${inn * 2}`, `${c1 * c2}√${inn}`, `${Math.abs(c1 - c2) || 1}√${inn}`];
               } else {
-                const hi = Math.max(c1, c2) + 2; const lo = Math.min(c1, c2); const ans = `${hi - lo}√${inn}`;
-                scenarioId = 'w_rad_ar_sub';
-                story = `A wire of length ${hi}√${inn} cm has a piece of length ${lo}√${inn} cm trimmed off. What length remains?`;
-                answer = ans; hint = `Subtract coefficients of like radicals: (${hi} − ${lo})√${inn} = ${ans}.`;
-                distractors = [`${hi + lo}√${inn}`, `${hi - lo}√0`, `${hi}√${inn}`];
+                const hi = Math.max(c1, c2) + 2; const lo = Math.min(c1, c2);
+                scenarioId = 'w_rad_arith_sub';
+                story = `A metal beam of length ${hi}√${inn} cm has a ${lo}√${inn} cm piece trimmed off. What length remains?`;
+                answer = `${hi - lo}√${inn}`; hint = `Subtract like radicals: (${hi} − ${lo})√${inn} = ${hi - lo}√${inn}.`;
+                distractors = [`${hi + lo}√${inn}`, `${hi - lo}`, `${hi}√${inn}`];
               }
-              subLabel = `Radicals • Arithmetic Ops`;
+              subLabel = `Roots & Radicals • Arithmetic Ops`;
             }
           }
 
@@ -3458,29 +3752,26 @@
             const sub = subChoice === 'mixed' ? pick(subPool) : subChoice;
 
             if (sub === 'one_step') {
-              const x = randInt(6, 25); const add = randInt(5, 18); const total = x + add;
+              const x = randInt(6, 24); const b = randInt(5, 19); const total = x + b;
               scenarioId = 'w_alg_1step';
-              story = `After receiving ${add} new trading cards, ${person} now has ${total} cards in total. Solve x + ${add} = ${total} to find how many cards ${person} started with.`;
-              answer = String(x); hint = `Subtract ${add} from ${total}: x = ${total} − ${add} = ${x}.`;
-              distractors = [String(total + add), String(x + 2), String(Math.max(1, x - 3))];
+              story = `${person} had x pesos, earned ₱${b} more from tutoring, and now has ₱${total} in total (x + ${b} = ${total}). Find the value of x.`;
+              answer = String(x); hint = `Subtract ${b} from both sides: x = ${total} − ${b} = ${x}.`;
+              distractors = [String(total + b), String(x + 2), String(b)];
               subLabel = `Linear Equations • One-Step`;
             } else if (sub === 'two_step') {
-              const rate = randInt(3, 9); const x = randInt(4, 15); const fee = randInt(5, 20); const total = rate * x + fee;
-              const ctx = pick([
-                { id: 'w_alg_2s_1', text: `A bike rental charges a $${fee} base fee plus $${rate} per hour. If ${person} paid $${total} in total, how many hours (x) did ${person} rent the bike?` },
-                { id: 'w_alg_2s_2', text: `${person} saves $${rate} each week and started with $${fee} in a savings box. After how many weeks (x) will ${person} have $${total}?` }
-              ]);
-              scenarioId = ctx.id; story = ctx.text; answer = String(x);
-              hint = `Set up ${rate}x + ${fee} = ${total} → ${rate}x = ${total - fee} → x = ${x}.`;
-              distractors = [String(Math.floor((total + fee) / rate)), String(x + 2), String(Math.max(1, x - 1))];
+              const x = randInt(4, 15); const m = randInt(2, 6); const b = randInt(3, 15); const rhs = m * x + b;
+              scenarioId = 'w_alg_2step';
+              story = `A bike rental charges a flat deposit of ₱${b} plus ₱${m} per hour. If ${person} paid ₱${rhs} for x hours (${m}x + ${b} = ${rhs}), how many hours did ${person} rent the bike?`;
+              answer = String(x); hint = `Subtract ${b} (${rhs - b}), then divide by ${m}: x = ${x}.`;
+              distractors = [String(Math.floor((rhs + b) / m)), String(x + 2), String(m)];
               subLabel = `Linear Equations • Two-Step`;
             } else {
-              const first = randInt(8, 22); const second = first + 1; const sum = first + second;
+              const n = randInt(8, 25); const sum = n + (n + 1) + (n + 2);
               scenarioId = 'w_alg_consec';
-              story = `Two consecutive page numbers in an open textbook add up to ${sum}. What is the smaller page number (x)?`;
-              answer = String(first); hint = `Solve x + (x + 1) = ${sum} → 2x = ${sum - 1} → x = ${first}.`;
-              distractors = [String(second), String(Math.floor(sum / 2)), String(first - 1)];
-              subLabel = `Linear Equations • Consecutive`;
+              story = `The sum of three consecutive page numbers in ${person}'s novel is ${sum} (x + (x+1) + (x+2) = ${sum}). What is the first page number x?`;
+              answer = String(n); hint = `3x + 3 = ${sum} → 3x = ${sum - 3} → x = ${n}.`;
+              distractors = [String(n + 1), String(n + 2), String(Math.floor(sum / 3))];
+              subLabel = `Linear Equations • Consecutive Relations`;
             }
           }
 
@@ -3493,181 +3784,192 @@
               const den = pick([4, 5, 10, 20, 25]); const num = randInt(1, den - 1);
               const pct = (num / den) * 100;
               scenarioId = 'w_pct_conv';
-              story = `In a archery qualifier, ${person} hit the bullseye on ${num} out of ${den} arrows (${num}/${den}). Express ${person}'s accuracy as a percentage.`;
+              story = `${person} answered ${num}/${den} of the diagnostic questions correctly. Express this score as a percentage.`;
               answer = `${pct}%`; hint = `(${num} ÷ ${den}) × 100 = ${pct}%.`;
               distractors = [`${num * 10}%`, `${den}%`, `${pct + 5}%`];
               subLabel = `Percentages • Conversions`;
             } else if (sub === 'basic') {
-              const pct = pick([10, 15, 20, 25, 30, 40, 50, 75]);
-              const total = randInt(4, 20) * 10;
-              const part = (pct / 100) * total;
+              const pct = pick([10, 20, 25, 30, 40, 50, 75]); const base = randInt(4, 20) * 10;
+              const ans = (pct / 100) * base;
               scenarioId = 'w_pct_basic';
-              story = `Out of ${total} students surveyed at school, ${pct}% chose robotics as their favorite elective. How many students chose robotics?`;
-              answer = String(part); hint = `${pct}% of ${total} = ${pct / 100} × ${total} = ${part}.`;
-              distractors = [String(total - part), String(part + 10), String(pct)];
+              story = `Out of ${base} students in the science club, ${pct}% joined the astronomy camp. How many students attended the camp?`;
+              answer = String(ans); hint = `${pct}% of ${base} = ${pct / 100} × ${base} = ${ans}.`;
+              distractors = [String(base - ans), String(ans + 10), String(pct)];
               subLabel = `Percentages • Percent of Base`;
             } else if (sub === 'change') {
-              const oldV = randInt(4, 15) * 10; const incPct = pick([10, 20, 25, 50]);
-              const newV = oldV + (incPct / 100) * oldV;
+              const orig = randInt(4, 15) * 10; const pct = pick([10, 20, 25, 50]);
+              const inc = (pct / 100) * orig; const now = orig + inc;
               scenarioId = 'w_pct_chg';
-              story = `Membership in the astronomy club grew from ${oldV} students to ${newV} students this semester. What is the percentage increase?`;
-              answer = `${incPct}%`; hint = `Increase = ${newV - oldV}. Percent increase = (${newV - oldV} / ${oldV}) × 100 = ${incPct}%.`;
-              distractors = [`${newV - oldV}%`, `${incPct + 10}%`, `${Math.round(((newV - oldV) / newV) * 100)}%`];
+              story = `Membership in the robotics club grew from ${orig} students last year to ${now} students this year. What was the percent increase?`;
+              answer = `${pct}%`; hint = `Increase = ${now} − ${orig} = ${inc}. (${inc} / ${orig}) × 100 = ${pct}%.`;
+              distractors = [`${inc}%`, `${pct + 10}%`, `${Math.round((orig / now) * 100)}%`];
               subLabel = `Percentages • Percent Change`;
             } else {
-              const orig = randInt(4, 20) * 10; const disc = pick([10, 15, 20, 25, 30, 40]);
-              const sale = orig * (1 - disc / 100);
-              const ctx = pick([
-                { id: 'w_pct_app1', text: `A scientific calculator originally priced at $${orig} is discounted by ${disc}%. What is the final sale price (enter number without $)?` },
-                { id: 'w_pct_app2', text: `A backpack listed at $${orig} has a ${disc}% back-to-school markdown. How much does the backpack cost after the discount?` }
-              ]);
-              scenarioId = ctx.id; story = ctx.text; answer = String(sale);
-              hint = `Discount = ${disc}% of ${orig} = ${orig * (disc / 100)}. Sale price = ${orig} − ${orig * (disc / 100)} = ${sale}.`;
-              distractors = [String(orig * (disc / 100)), String(orig + orig * (disc / 100)), String(sale + 5)];
-              subLabel = `Percentages • Applied & Discounts`;
+              const price = randInt(4, 20) * 10; const disc = pick([10, 20, 25, 30]);
+              const sale = price * (1 - disc / 100);
+              scenarioId = 'w_pct_app';
+              story = `A scientific calculator originally priced at ₱${price} is discounted by ${disc}%. What is the final sale price (enter number only)?`;
+              answer = String(sale); hint = `Discount = ${disc}% of ${price} = ${price * disc / 100}. Sale price = ${price} − ${price * disc / 100} = ${sale}.`;
+              distractors = [String(price * disc / 100), String(price + price * disc / 100), String(sale + 5)];
+              subLabel = `Percentages • Applied Discount`;
             }
           }
 
           return { scenarioId, story, answer, hint, distractors, subLabel, isFraction, targetValue };
         };
 
-        // Ensure varied, non-repeating real-world scenarios across the quiz session
         let built = buildScenario();
-        if (usedSignatures) {
-          let tries = 0;
-          while (usedSignatures.has(built.scenarioId + '|' + built.answer) && tries < 25) {
-            built = buildScenario();
-            tries++;
-          }
-          usedSignatures.add(built.scenarioId + '|' + built.answer);
+        let guard = 0;
+        while (usedSignatures && usedSignatures.has(built.scenarioId) && guard < 25) {
+          built = buildScenario();
+          guard++;
         }
+        if (usedSignatures) usedSignatures.add(built.scenarioId);
 
-        const { story, answer, hint, distractors, subLabel, isFraction, targetValue } = built;
         const diffLabel = diff.charAt(0).toUpperCase() + diff.slice(1);
+        const submodeTag = `${built.subLabel} [${diffLabel}]`;
 
-        // Format A: Multiple Choice (4 distinct choices)
         if (qFormat === 'mcq') {
-          const uniqueChoices = [answer];
-          for (const d of distractors) {
-            if (d && !uniqueChoices.includes(d) && uniqueChoices.length < 4) {
-              uniqueChoices.push(d);
-            }
+          const uniqueOpts = [built.answer];
+          for (const d of built.distractors) {
+            if (d && !uniqueOpts.includes(d) && uniqueOpts.length < 4) uniqueOpts.push(d);
           }
-          let pad = 1;
-          while (uniqueChoices.length < 4) {
-            const candidate = !isNaN(parseFloat(answer)) ? String(parseFloat(answer) + pad * 2) : `${answer} (${pad})`;
-            if (!uniqueChoices.includes(candidate)) uniqueChoices.push(candidate);
-            pad++;
+          let filler = 1;
+          while (uniqueOpts.length < 4) {
+            const candidate = `${built.answer} (${filler++})`;
+            if (!uniqueOpts.includes(candidate)) uniqueOpts.push(candidate);
           }
-          const shuffledChoices = uniqueChoices.sort(() => 0.5 - Math.random());
+          const shuffledChoices = uniqueOpts.sort(() => Math.random() - 0.5);
           return {
-            display: story,
-            answer: answer,
+            display: built.story,
+            answer: built.answer,
+            hint: built.hint,
+            submode: `${submodeTag} • Multiple Choice`,
+            tip: 'Select the correct option below.',
+            questionType: 'mcq',
             choices: shuffledChoices,
-            questionFormat: 'mcq',
-            hint: hint,
-            submode: `${subLabel} • ${diffLabel} (Multiple Choice)`,
-            tip: 'Select the correct option below.'
+            isFraction: built.isFraction,
+            targetValue: built.targetValue
           };
-        }
-
-        // Format B: True or False
-        if (qFormat === 'tf') {
-          const isStatementTrue = Math.random() < 0.5;
-          const proposedVal = isStatementTrue ? answer : (distractors[0] || String(Number(answer || 0) + 3));
-          const tfDisplay = `${story}\n\nStatement: The correct answer is ${proposedVal}.`;
-          const tfAnswer = isStatementTrue ? 'True' : 'False';
+        } else if (qFormat === 'tf') {
+          const makeTrue = Math.random() < 0.5;
+          const claimedAns = makeTrue ? built.answer : (built.distractors[0] || '0');
+          const statement = `${built.story}\n\nStatement: The correct answer is ${claimedAns}.`;
           return {
-            display: tfDisplay,
-            answer: tfAnswer,
-            choices: ['True', 'False'],
-            questionFormat: 'tf',
-            hint: isStatementTrue
-              ? `True! ${hint}`
-              : `False. The proposed value (${proposedVal}) is incorrect. ${hint}`,
-            submode: `${subLabel} • ${diffLabel} (True or False)`,
-            tip: 'Determine whether the statement is True or False.'
+            display: statement,
+            answer: makeTrue ? 'True' : 'False',
+            hint: `${makeTrue ? 'True.' : 'False.'} ${built.hint}`,
+            submode: `${submodeTag} • True / False`,
+            tip: 'Determine whether the mathematical statement is True or False.',
+            questionType: 'tf',
+            choices: ['True', 'False']
+          };
+        } else {
+          return {
+            display: built.story,
+            answer: built.answer,
+            hint: built.hint,
+            submode: `${submodeTag} • Supply Type`,
+            tip: 'Compute carefully and enter your exact final answer.',
+            questionType: 'supply',
+            isFraction: built.isFraction,
+            targetValue: built.targetValue
           };
         }
-
-        // Format C: Supply Type
-        return {
-          display: story,
-          answer: answer,
-          questionFormat: 'supply',
-          isFraction: isFraction,
-          targetValue: targetValue,
-          hint: hint,
-          submode: `${subLabel} • ${diffLabel} (Supply Type)`,
-          tip: 'Type the exact answer in the input field below.'
-        };
       }
+
+      return { display: '1 + 1 = ?', answer: '2', hint: '2', submode: 'Basic', tip: '' };
     }
 
     function startQuizSession() {
+      const domain = appState.selectedDomain;
+      const count = appState.config.count;
       const questions = [];
       const usedSignatures = new Set();
-      for (let i = 0; i < appState.config.count; i++) {
-        questions.push(generateQuestionForDomain(appState.selectedDomain.id, appState.config, usedSignatures));
+
+      for (let i = 0; i < count; i++) {
+        questions.push(generateQuestionForDomain(domain.id, appState.config, usedSignatures));
       }
-      appState.quiz = { questions, currentIndex: 0, score: 0, chances: 3, answeredCurrent: false };
+
+      appState.quiz = {
+        questions: questions,
+        currentIndex: 0,
+        score: 0,
+        chances: 3,
+        answeredCurrent: false,
+        sessionLogs: []
+      };
+
+      // Reset per-question whiteboard drawings for the new session
+      whiteboardState.strokesByQuestion = {};
+
+      document.getElementById('quiz-cat-name').textContent = domain.title;
       switchTab('quiz');
       renderCurrentQuestion();
     }
 
     function renderCurrentQuestion() {
-      const q = appState.quiz.questions[appState.quiz.currentIndex];
-      const isChoiceMode = q.questionFormat === 'mcq' || q.questionFormat === 'tf';
-      appState.quiz.chances = q.questionFormat === 'tf' ? 1 : (q.questionFormat === 'mcq' ? 2 : 3);
+      const qObj = appState.quiz.questions[appState.quiz.currentIndex];
+      if (!qObj) return;
+
+      appState.quiz.chances = 3;
       appState.quiz.answeredCurrent = false;
 
-      document.getElementById('quiz-progress-text').textContent = `Q ${appState.quiz.currentIndex + 1} of ${appState.quiz.questions.length}`;
-      document.getElementById('quiz-cat-name').textContent = appState.selectedDomain.title;
+      const total = appState.quiz.questions.length;
+      const curNum = appState.quiz.currentIndex + 1;
+      document.getElementById('quiz-progress-text').textContent = `Q ${curNum} of ${total}`;
       document.getElementById('quiz-score-preview').textContent = `Score: ${appState.quiz.score}`;
-      document.getElementById('quiz-problem-submode').textContent = q.submode;
+      document.getElementById('quiz-problem-submode').textContent = qObj.submode || 'Solve';
 
-      const displayEl = document.getElementById('quiz-problem-display');
-      if (appState.selectedDomain.id === 'worded') {
-        displayEl.className = 'font-sans text-sm sm:text-base md:text-lg font-semibold text-slate-900 leading-relaxed my-2 text-left whitespace-pre-line w-full';
-        displayEl.textContent = q.display;
-      } else {
-        displayEl.className = 'font-mono text-2xl sm:text-3xl md:text-4xl font-black text-slate-900 tracking-wider my-2 break-words select-all';
-        if (appState.config.layout === 'vertical' && appState.selectedDomain.hasLayoutControl) {
-          displayEl.innerHTML = formatVerticalMath(q.display);
-        } else {
-          displayEl.textContent = q.display;
-        }
+      // Sync whiteboard badge & canvas to current question
+      const wbBadge = document.getElementById('wb-question-badge');
+      if (wbBadge) wbBadge.textContent = `Q${curNum} Scratchpad`;
+      if (whiteboardState.visible) {
+        setTimeout(resizeQuestionWhiteboard, 10);
       }
+
+      const dispEl = document.getElementById('quiz-problem-display');
+      const isVerticalEligible = ['whole', 'integers', 'decimals'].includes(appState.selectedDomain.id) && appState.config.layout === 'vertical';
       
-      document.getElementById('quiz-problem-tip').textContent = q.tip;
-      renderChancesHearts();
+      if (isVerticalEligible) {
+        dispEl.className = "font-mono font-black text-slate-900 my-2 select-all flex justify-center w-full overflow-x-auto";
+        dispEl.innerHTML = formatVerticalMath(qObj.display);
+      } else {
+        dispEl.className = qObj.questionType
+          ? "font-sans text-sm sm:text-base md:text-lg font-semibold text-slate-800 leading-relaxed my-2 break-words text-left w-full px-1 whitespace-pre-line"
+          : "font-mono text-2xl sm:text-3xl md:text-4xl font-black text-slate-900 tracking-wider my-2 break-words select-all";
+        dispEl.textContent = qObj.display;
+      }
 
-      const fb = document.getElementById('quiz-feedback-box');
-      fb.classList.add('hidden');
+      document.getElementById('quiz-problem-tip').textContent = qObj.tip || '';
 
-      const supplyBox = document.getElementById('quiz-supply-box');
+      const fbBox = document.getElementById('quiz-feedback-box');
+      fbBox.classList.add('hidden');
+      fbBox.innerHTML = '';
+
       const choicesBox = document.getElementById('quiz-choices-box');
-      const choicesGrid = document.getElementById('quiz-choices-grid');
-      const nextChoiceBtn = document.getElementById('btn-next-choice');
+      const supplyBox = document.getElementById('quiz-supply-box');
 
-      if (isChoiceMode) {
+      if (qObj.questionType === 'mcq' || qObj.questionType === 'tf') {
         supplyBox.classList.add('hidden');
         choicesBox.classList.remove('hidden');
+        const nextChoiceBtn = document.getElementById('btn-next-choice');
         nextChoiceBtn.classList.add('hidden');
+        nextChoiceBtn.innerHTML = appState.quiz.currentIndex + 1 >= total
+          ? `<span>Finish & View Results</span> <i class="fa-solid fa-flag-checkered"></i>`
+          : `<span>Next Question</span> <i class="fa-solid fa-arrow-right"></i>`;
 
-        const isLast = appState.quiz.currentIndex >= appState.quiz.questions.length - 1;
-        nextChoiceBtn.innerHTML = isLast ? `<span>Finish</span><i class="fa-solid fa-flag-checkered"></i>` : `<span>Next Question</span><i class="fa-solid fa-arrow-right"></i>`;
-
+        const grid = document.getElementById('quiz-choices-grid');
         const letters = ['A', 'B', 'C', 'D'];
-        choicesGrid.innerHTML = (q.choices || []).map((choiceText, idx) => {
-          const badge = q.questionFormat === 'tf'
-            ? (choiceText === 'True' ? '<i class="fa-solid fa-check text-emerald-600"></i>' : '<i class="fa-solid fa-xmark text-red-600"></i>')
-            : `<span class="w-6 h-6 rounded-lg bg-amber-100 text-amber-800 border border-amber-300 font-mono font-bold text-xs flex items-center justify-center shrink-0">${letters[idx]}</span>`;
-
+        grid.className = qObj.questionType === 'tf' ? 'grid grid-cols-2 gap-2.5' : 'grid grid-cols-1 sm:grid-cols-2 gap-2';
+        grid.innerHTML = qObj.choices.map((choice, idx) => {
+          const prefix = qObj.questionType === 'tf'
+            ? `<i class="fa-solid ${choice === 'True' ? 'fa-check text-emerald-600' : 'fa-xmark text-red-600'} mr-1.5"></i>`
+            : `<span class="inline-flex items-center justify-center w-5 h-5 rounded-md bg-amber-100 text-amber-800 font-mono text-[11px] font-bold mr-2 border border-amber-300">${letters[idx]}</span>`;
           return `
-            <button type="button" data-choice="${escapeHtml(choiceText)}" onclick="handleChoiceSelection(this)" class="choice-option-btn p-3 rounded-xl light-btn text-left text-xs sm:text-sm font-bold flex items-center gap-2.5 shadow-sm">
-              ${badge}
-              <span class="font-mono break-words">${escapeHtml(choiceText)}</span>
+            <button type="button" data-choice="${escapeHtml(choice)}" onclick="submitChoiceAnswer(this)" class="choice-opt-btn w-full text-left p-3 rounded-xl light-btn font-semibold text-xs sm:text-sm flex items-center transition shadow-sm">
+              ${prefix}
+              <span class="font-mono break-words">${escapeHtml(choice)}</span>
             </button>
           `;
         }).join('');
@@ -3675,207 +3977,244 @@
         choicesBox.classList.add('hidden');
         supplyBox.classList.remove('hidden');
 
-        const input = document.getElementById('quiz-answer-input');
-        input.value = '';
-        input.disabled = false;
-        input.focus();
+        const inputEl = document.getElementById('quiz-answer-input');
+        inputEl.value = '';
+        inputEl.disabled = false;
+        inputEl.focus();
 
-        const btn = document.getElementById('btn-check-answer');
-        btn.innerHTML = `<span>Check</span><i class="fa-solid fa-circle-check"></i>`;
-        btn.onclick = checkCurrentAnswer;
+        const btnCheck = document.getElementById('btn-check-answer');
+        btnCheck.innerHTML = `<span>Check</span> <i class="fa-solid fa-circle-check"></i>`;
+        btnCheck.onclick = checkCurrentAnswer;
       }
+
+      renderChancesIndicators();
     }
 
-    function handleChoiceSelection(btnEl) {
+    function submitChoiceAnswer(btnEl) {
       if (appState.quiz.answeredCurrent) return;
       const selectedVal = btnEl.getAttribute('data-choice');
-      const q = appState.quiz.questions[appState.quiz.currentIndex];
-      const fb = document.getElementById('quiz-feedback-box');
-      fb.classList.remove('hidden');
+      const qObj = appState.quiz.questions[appState.quiz.currentIndex];
+      const isCorrect = normalizeMathInput(selectedVal) === normalizeMathInput(qObj.answer);
 
-      const isCorrect = normalizeMathInput(selectedVal) === normalizeMathInput(q.answer);
-
+      appState.quiz.answeredCurrent = true;
       if (isCorrect) {
         appState.quiz.score++;
-        appState.quiz.answeredCurrent = true;
-        q.userResponse = selectedVal;
-        q.wasCorrect = true;
         document.getElementById('quiz-score-preview').textContent = `Score: ${appState.quiz.score}`;
+      }
 
-        btnEl.className = 'choice-option-btn p-3 rounded-xl bg-emerald-100 border-2 border-emerald-500 text-emerald-900 text-left text-xs sm:text-sm font-bold flex items-center gap-2.5 shadow-sm';
-        document.querySelectorAll('.choice-option-btn').forEach(b => b.disabled = true);
-
-        fb.className = 'p-3 rounded-xl text-xs font-medium border bg-emerald-50 border-emerald-300 text-emerald-900 shadow-sm';
-        fb.innerHTML = `<div class="font-bold text-emerald-800 mb-0.5"><i class="fa-solid fa-circle-check mr-1"></i> Correct!</div><div>${q.hint}</div>`;
-        document.getElementById('btn-next-choice').classList.remove('hidden');
-      } else {
-        appState.quiz.chances--;
-        renderChancesHearts();
-        btnEl.disabled = true;
-        btnEl.className = 'choice-option-btn p-3 rounded-xl bg-red-50 border border-red-300 text-red-700 opacity-70 text-left text-xs sm:text-sm font-bold flex items-center gap-2.5';
-
-        if (appState.quiz.chances > 0) {
-          fb.className = 'p-3 rounded-xl text-xs font-medium border bg-amber-50 border-amber-300 text-amber-900 shadow-sm';
-          fb.innerHTML = `<div class="font-bold text-amber-800 mb-0.5"><i class="fa-solid fa-triangle-exclamation mr-1"></i> Incorrect — 1 attempt left!</div><div>Review the problem carefully and select another option.</div>`;
+      document.querySelectorAll('.choice-opt-btn').forEach(b => {
+        b.disabled = true;
+        const cVal = b.getAttribute('data-choice');
+        if (normalizeMathInput(cVal) === normalizeMathInput(qObj.answer)) {
+          b.className = 'choice-opt-btn w-full text-left p-3 rounded-xl bg-emerald-100 border-2 border-emerald-500 text-emerald-950 font-bold text-xs sm:text-sm flex items-center shadow-sm';
+        } else if (b === btnEl && !isCorrect) {
+          b.className = 'choice-opt-btn w-full text-left p-3 rounded-xl bg-red-100 border-2 border-red-400 text-red-950 font-bold text-xs sm:text-sm flex items-center shadow-sm';
         } else {
-          appState.quiz.answeredCurrent = true;
-          q.userResponse = selectedVal;
-          q.wasCorrect = false;
-
-          document.querySelectorAll('.choice-option-btn').forEach(b => {
-            b.disabled = true;
-            if (normalizeMathInput(b.getAttribute('data-choice')) === normalizeMathInput(q.answer)) {
-              b.className = 'choice-option-btn p-3 rounded-xl bg-emerald-100 border-2 border-emerald-500 text-emerald-900 text-left text-xs sm:text-sm font-bold flex items-center gap-2.5 shadow-sm';
-            }
-          });
-
-          fb.className = 'p-3 rounded-xl text-xs font-medium border bg-red-50 border-red-300 text-red-900 shadow-sm';
-          fb.innerHTML = `<div class="font-bold text-red-800 mb-0.5"><i class="fa-solid fa-circle-xmark mr-1"></i> Correct Answer: <span class="font-mono text-amber-800 underline">${escapeHtml(q.answer)}</span></div><div>${q.hint}</div>`;
-          document.getElementById('btn-next-choice').classList.remove('hidden');
+          b.className = 'choice-opt-btn w-full text-left p-3 rounded-xl bg-slate-50 border border-slate-200 text-slate-400 font-medium text-xs sm:text-sm flex items-center opacity-70';
         }
+      });
+
+      appState.quiz.sessionLogs.push({
+        qNum: appState.quiz.currentIndex + 1,
+        question: qObj.display,
+        userAns: selectedVal,
+        correctAns: qObj.answer,
+        isCorrect: isCorrect
+      });
+
+      const fbBox = document.getElementById('quiz-feedback-box');
+      fbBox.classList.remove('hidden');
+      if (isCorrect) {
+        fbBox.className = 'p-3 rounded-xl text-xs font-medium border bg-emerald-50 border-emerald-400 text-emerald-900 shadow-sm';
+        fbBox.innerHTML = `<div class="font-bold text-emerald-700"><i class="fa-solid fa-circle-check mr-1"></i> Correct!</div><div class="mt-0.5 text-[11px] text-emerald-800">${escapeHtml(qObj.hint)}</div>`;
+      } else {
+        const sample = generateRelatedSampleSolution(appState.selectedDomain.id, appState.config, qObj);
+        fbBox.className = 'p-3 rounded-xl text-xs font-medium border bg-red-50 border-red-400 text-red-900 shadow-sm space-y-1.5';
+        fbBox.innerHTML = `
+          <div class="font-bold text-red-700"><i class="fa-solid fa-circle-xmark mr-1"></i> Incorrect. Correct Answer: <span class="font-mono underline">${escapeHtml(qObj.answer)}</span></div>
+          <div class="bg-white/95 border border-red-200 rounded-lg p-2.5 text-left space-y-1">
+            <div class="text-[10px] font-bold uppercase tracking-wider text-amber-800"><i class="fa-solid fa-book-open-reader mr-1"></i> Related Sample Solution:</div>
+            <div class="font-mono text-xs sm:text-sm font-bold text-slate-900 whitespace-pre-line">${escapeHtml(sample.problem)}</div>
+            <div class="text-[11px] text-slate-700 whitespace-pre-line pt-1 border-t border-slate-100"><strong>Step-by-Step:</strong> ${escapeHtml(sample.steps)}</div>
+            <div class="text-[11px] font-mono font-bold text-emerald-700">Sample Final Answer: ${escapeHtml(sample.answer)}</div>
+          </div>
+        `;
       }
+
+      document.getElementById('btn-next-choice').classList.remove('hidden');
     }
 
-    function renderChancesHearts() {
-      const q = appState.quiz.questions[appState.quiz.currentIndex];
-      const maxChances = q && q.questionFormat === 'tf' ? 1 : (q && q.questionFormat === 'mcq' ? 2 : 3);
+    function renderChancesIndicators() {
+      const container = document.getElementById('quiz-chances-container');
       let html = '';
-      for (let i = 1; i <= maxChances; i++) {
-        html += i <= appState.quiz.chances ? `<i class="fa-solid fa-heart text-red-500 text-xs"></i>` : `<i class="fa-regular fa-heart text-slate-300 text-xs"></i>`;
+      for (let i = 1; i <= 3; i++) {
+        html += i <= appState.quiz.chances
+          ? `<i class="fa-solid fa-heart text-red-500 text-xs"></i>`
+          : `<i class="fa-regular fa-heart text-slate-300 text-xs"></i>`;
       }
-      document.getElementById('quiz-chances-container').innerHTML = html;
+      container.innerHTML = html;
     }
 
-    function insertToolbarSymbol(symbol) {
-      const input = document.getElementById('quiz-answer-input');
-      if (input.disabled) return;
-      const start = input.selectionStart || input.value.length;
-      const end = input.selectionEnd || input.value.length;
-      input.value = input.value.slice(0, start) + symbol + input.value.slice(end);
-      input.selectionStart = input.selectionEnd = start + symbol.length;
-      input.focus();
-    }
-
-    function handleBackspace() {
-      const input = document.getElementById('quiz-answer-input');
-      if (input.disabled) return;
-      const start = input.selectionStart || 0;
-      const end = input.selectionEnd || 0;
-      if (start === end && start > 0) {
-        input.value = input.value.slice(0, start - 1) + input.value.slice(end);
-        input.selectionStart = input.selectionEnd = start - 1;
-      } else if (start !== end) {
-        input.value = input.value.slice(0, start) + input.value.slice(end);
-        input.selectionStart = input.selectionEnd = start;
-      }
-      input.focus();
-    }
-
-    async function openExponentSuperscriptPrompt() {
-      const exp = await appPrompt('Enter exponent power (e.g., 2, 5, -3):', 'Exponent Power');
-      if (exp !== null && exp.trim() !== '') insertToolbarSymbol(toSuperscript(exp.trim()));
-    }
-
-    function handleQuizInputKeydown(e) {
-      if (e.key === 'Enter') {
-        e.preventDefault();
+    function handleQuizInputKeydown(event) {
+      if (event.key === 'Enter') {
+        event.preventDefault();
         if (appState.quiz.answeredCurrent) nextQuestion();
         else checkCurrentAnswer();
       }
     }
 
-    function checkCurrentAnswer() {
-      if (appState.quiz.answeredCurrent) return;
-      const inputEl = document.getElementById('quiz-answer-input');
-      const rawVal = inputEl.value.trim();
-      if (!rawVal) { inputEl.focus(); return; }
+    function insertToolbarSymbol(sym) {
+      const input = document.getElementById('quiz-answer-input');
+      if (input.disabled) return;
+      const start = input.selectionStart || input.value.length;
+      const end = input.selectionEnd || input.value.length;
+      input.value = input.value.slice(0, start) + sym + input.value.slice(end);
+      input.focus();
+      input.setSelectionRange(start + sym.length, start + sym.length);
+    }
 
-      const q = appState.quiz.questions[appState.quiz.currentIndex];
-      const fb = document.getElementById('quiz-feedback-box');
-      fb.classList.remove('hidden');
-
-      let isCorrect = false;
-      const uNorm = normalizeMathInput(rawVal);
-      const aNorm = normalizeMathInput(q.answer);
-
-      if (uNorm === aNorm) isCorrect = true;
-      else if (q.altAnswer && uNorm === normalizeMathInput(q.altAnswer)) isCorrect = true;
-      else if (q.isFraction && q.targetValue !== undefined) {
-        const userVal = parseFractionToValue(rawVal);
-        if (!isNaN(userVal) && Math.abs(userVal - q.targetValue) < 1e-6) {
-          isCorrect = true;
-        }
+    function handleBackspace() {
+      const input = document.getElementById('quiz-answer-input');
+      if (input.disabled) return;
+      const start = input.selectionStart || input.value.length;
+      const end = input.selectionEnd || input.value.length;
+      if (start === end && start > 0) {
+        input.value = input.value.slice(0, start - 1) + input.value.slice(end);
+        input.setSelectionRange(start - 1, start - 1);
       } else {
-        const uNum = parseFractionToValue(rawVal);
-        const aNum = parseFractionToValue(q.answer);
-        if (!isNaN(uNum) && !isNaN(aNum) && Math.abs(uNum - aNum) < 1e-6) {
+        input.value = input.value.slice(0, start) + input.value.slice(end);
+        input.setSelectionRange(start, start);
+      }
+      input.focus();
+    }
+
+    async function openExponentSuperscriptPrompt() {
+      const raw = await appPrompt('Enter exponent number (e.g., 2, 5, -3):', 'Insert Exponent');
+      if (raw !== null && raw.trim() !== '') insertToolbarSymbol(toSuperscript(raw.trim()));
+    }
+
+    function checkCurrentAnswer() {
+      if (appState.quiz.answeredCurrent) { nextQuestion(); return; }
+
+      const inputEl = document.getElementById('quiz-answer-input');
+      const rawUser = inputEl.value.trim();
+      if (!rawUser) { inputEl.focus(); return; }
+
+      const qObj = appState.quiz.questions[appState.quiz.currentIndex];
+      const normUser = normalizeMathInput(rawUser);
+      const normCorrect = normalizeMathInput(qObj.answer);
+      const normAlt = qObj.altAnswer ? normalizeMathInput(qObj.altAnswer) : '';
+
+      let isCorrect = (normUser === normCorrect) || (normAlt && normUser === normAlt);
+
+      if (!isCorrect && qObj.isFraction && typeof qObj.targetValue === 'number') {
+        const userNumeric = parseFractionToValue(rawUser);
+        if (!isNaN(userNumeric) && Math.abs(userNumeric - qObj.targetValue) < 0.0001) {
           isCorrect = true;
         }
       }
+
+      if (!isCorrect && !isNaN(parseFloat(normUser)) && !isNaN(parseFloat(normCorrect))) {
+        if (!/[a-zA-Z√³⁴\/]/.test(normUser) && !/[a-zA-Z√³⁴\/]/.test(normCorrect)) {
+          if (Math.abs(parseFloat(normUser) - parseFloat(normCorrect)) < 0.0001) {
+            isCorrect = true;
+          }
+        }
+      }
+
+      const fbBox = document.getElementById('quiz-feedback-box');
+      fbBox.classList.remove('hidden');
 
       if (isCorrect) {
         appState.quiz.score++;
         appState.quiz.answeredCurrent = true;
-        q.userResponse = rawVal;
-        q.wasCorrect = true;
+        inputEl.disabled = true;
 
+        appState.quiz.sessionLogs.push({
+          qNum: appState.quiz.currentIndex + 1,
+          question: qObj.display,
+          userAns: rawUser,
+          correctAns: qObj.answer,
+          isCorrect: true
+        });
+
+        fbBox.className = 'p-3 rounded-xl text-xs font-medium border bg-emerald-50 border-emerald-400 text-emerald-900 shadow-sm';
+        let extraText = qObj.altAnswer ? ` (or ${qObj.altAnswer})` : '';
+        fbBox.innerHTML = `<div class="font-bold text-emerald-700"><i class="fa-solid fa-circle-check mr-1"></i> Correct! Answer: ${qObj.answer}${extraText}</div>`;
         document.getElementById('quiz-score-preview').textContent = `Score: ${appState.quiz.score}`;
-        fb.className = 'p-3 rounded-xl text-xs font-medium border bg-emerald-50 border-emerald-300 text-emerald-900 shadow-sm';
-        fb.innerHTML = `<div class="font-bold text-emerald-800 mb-0.5"><i class="fa-solid fa-circle-check mr-1"></i> Correct!</div><div>${q.hint}</div>`;
-        lockInputAndSetNextButton();
+        transformCheckButtonToNext();
       } else {
         appState.quiz.chances--;
-        renderChancesHearts();
+        renderChancesIndicators();
+
+        const sample = generateRelatedSampleSolution(appState.selectedDomain.id, appState.config, qObj);
+
         if (appState.quiz.chances > 0) {
-          fb.className = 'p-3 rounded-xl text-xs font-medium border bg-amber-50 border-amber-300 text-amber-900 shadow-sm';
-          fb.innerHTML = `<div class="font-bold text-amber-800 mb-0.5"><i class="fa-solid fa-triangle-exclamation mr-1"></i> Incorrect (${appState.quiz.chances} left)</div><div>${q.hint}</div>`;
+          fbBox.className = 'p-3 rounded-xl text-xs font-medium border bg-amber-50 border-amber-400 text-amber-900 shadow-sm space-y-1.5';
+          fbBox.innerHTML = `
+            <div class="font-bold text-amber-800"><i class="fa-solid fa-triangle-exclamation mr-1"></i> Incorrect (${appState.quiz.chances} ${appState.quiz.chances === 1 ? 'try' : 'tries'} left) — Study this similar sample solution:</div>
+            <div class="bg-white/95 border border-amber-300 rounded-lg p-2.5 text-left space-y-1">
+              <div class="text-[10px] font-bold uppercase tracking-wider text-amber-700"><i class="fa-solid fa-chalkboard-user mr-1"></i> Related Sample Problem & Solution:</div>
+              <div class="font-mono text-xs sm:text-sm font-bold text-slate-900 whitespace-pre-line">${escapeHtml(sample.problem)}</div>
+              <div class="text-[11px] text-slate-700 whitespace-pre-line pt-1 border-t border-amber-100"><strong>Solution:</strong> ${escapeHtml(sample.steps)}</div>
+              <div class="text-[11px] font-mono font-bold text-emerald-700">Sample Answer: ${escapeHtml(sample.answer)}</div>
+            </div>
+          `;
           inputEl.select();
         } else {
           appState.quiz.answeredCurrent = true;
-          q.userResponse = rawVal;
-          q.wasCorrect = false;
+          inputEl.disabled = true;
 
-          fb.className = 'p-3 rounded-xl text-xs font-medium border bg-red-50 border-red-300 text-red-900 shadow-sm';
-          fb.innerHTML = `<div class="font-bold text-red-800 mb-0.5"><i class="fa-solid fa-circle-xmark mr-1"></i> Answer: <span class="font-mono text-amber-800 underline">${q.answer}</span></div><div>${q.hint}</div>`;
-          lockInputAndSetNextButton();
+          appState.quiz.sessionLogs.push({
+            qNum: appState.quiz.currentIndex + 1,
+            question: qObj.display,
+            userAns: rawUser,
+            correctAns: qObj.answer,
+            isCorrect: false
+          });
+
+          fbBox.className = 'p-3 rounded-xl text-xs font-medium border bg-red-50 border-red-400 text-red-900 shadow-sm space-y-1.5';
+          let extraText = qObj.altAnswer ? ` (or ${qObj.altAnswer})` : '';
+          fbBox.innerHTML = `
+            <div class="font-bold text-red-700"><i class="fa-solid fa-circle-xmark mr-1"></i> Out of tries. Answer: <span class="font-mono underline">${escapeHtml(qObj.answer)}${extraText}</span></div>
+            <div class="bg-white/95 border border-red-200 rounded-lg p-2.5 text-left space-y-1">
+              <div class="text-[10px] font-bold uppercase tracking-wider text-amber-800"><i class="fa-solid fa-chalkboard-user mr-1"></i> Related Sample Problem & Solution:</div>
+              <div class="font-mono text-xs sm:text-sm font-bold text-slate-900 whitespace-pre-line">${escapeHtml(sample.problem)}</div>
+              <div class="text-[11px] text-slate-700 whitespace-pre-line pt-1 border-t border-slate-100"><strong>Solution:</strong> ${escapeHtml(sample.steps)}</div>
+              <div class="text-[11px] font-mono font-bold text-emerald-700">Sample Answer: ${escapeHtml(sample.answer)}</div>
+            </div>
+          `;
+          transformCheckButtonToNext();
         }
       }
     }
 
-    function lockInputAndSetNextButton() {
-      document.getElementById('quiz-answer-input').disabled = true;
-      const btn = document.getElementById('btn-check-answer');
-      const isLast = appState.quiz.currentIndex >= appState.quiz.questions.length - 1;
-      btn.innerHTML = isLast ? `<span>Finish</span><i class="fa-solid fa-flag-checkered"></i>` : `<span>Next</span><i class="fa-solid fa-arrow-right"></i>`;
-      btn.onclick = nextQuestion;
+    function transformCheckButtonToNext() {
+      const btnCheck = document.getElementById('btn-check-answer');
+      const isLast = appState.quiz.currentIndex + 1 >= appState.quiz.questions.length;
+      btnCheck.innerHTML = isLast ? `<span>Finish</span> <i class="fa-solid fa-flag-checkered"></i>` : `<span>Next</span> <i class="fa-solid fa-arrow-right"></i>`;
+      btnCheck.onclick = nextQuestion;
     }
 
     function nextQuestion() {
-      if (appState.quiz.currentIndex < appState.quiz.questions.length - 1) {
+      if (appState.quiz.currentIndex + 1 < appState.quiz.questions.length) {
         appState.quiz.currentIndex++;
         renderCurrentQuestion();
       } else {
-        finishQuizSession();
+        completeQuizSession();
       }
     }
 
     async function confirmExitQuiz() {
-      const confirmed = await appConfirm('Exit practice session? Current progress will not be saved.', 'Exit Session');
-      if (confirmed) switchTab('home');
+      const ok = await appConfirm('Exit current practice session? Progress will not be saved.', 'Exit Practice');
+      if (ok) switchTab('home');
     }
 
-    function getMasteryRating(pct) {
-      if (pct >= 90) return 'Mastery';
-      if (pct >= 75) return 'Proficient';
-      if (pct >= 50) return 'Developing';
-      return 'Beginning';
-    }
-
-    function finishQuizSession() {
+    function completeQuizSession() {
       const total = appState.quiz.questions.length;
       const score = appState.quiz.score;
       const pct = Math.round((score / total) * 100);
-      const mastery = getMasteryRating(pct);
+      const mastery = pct >= 90 ? 'Mastery' : (pct >= 75 ? 'Proficient' : (pct >= 50 ? 'Developing' : 'Beginning'));
 
       document.getElementById('results-score-display').textContent = `${score} / ${total}`;
       document.getElementById('results-percentage-display').textContent = `${pct}%`;
@@ -3885,74 +4224,47 @@
       if (appState.activeClassCode) codeInput.value = appState.activeClassCode;
 
       switchTab('results');
+      const sName = document.getElementById('student-name-input').value.trim();
+      if (sName) triggerAutoSaveSubmission();
     }
 
-    function setActiveTeacherCode(code) {
-      const clean = String(code || '').trim().toUpperCase();
-      appState.activeClassCode = clean;
-      if (clean) {
-        safeStorage.setItem(STORAGE_KEYS.ACTIVE_CODE, clean);
-        document.getElementById('classroom-banner').classList.remove('hidden');
-        document.getElementById('banner-code-display').textContent = clean;
-        document.getElementById('student-code-input').value = clean;
-      } else {
-        safeStorage.removeItem(STORAGE_KEYS.ACTIVE_CODE);
-        document.getElementById('classroom-banner').classList.add('hidden');
-      }
-    }
-
-    function clearActiveTeacherCode() {
-      setActiveTeacherCode('');
-      document.getElementById('student-code-input').value = '';
-    }
-
-    // --- API TRANSPORT (JSONP + GOOGLE SCRIPT RUN) ---
-    function callBackendApi(action, paramsObj = {}) {
+    // --- CLOUD API CLIENT (JSONP / FETCH) ---
+    function callAppsScriptApi(paramsObj) {
       return new Promise((resolve, reject) => {
-        if (typeof google !== 'undefined' && google.script && google.script.run) {
-          if (action === 'log') {
-            google.script.run.withSuccessHandler(resolve).withFailureHandler(reject).recordScoreToSheet(paramsObj);
-            return;
-          }
-        }
-
-        const cbName = 'primeCb_' + Date.now() + '_' + Math.floor(Math.random() * 10000);
-        const query = new URLSearchParams({ action, callback: cbName });
-        Object.entries(paramsObj).forEach(([k, v]) => {
-          if (v !== undefined && v !== null) query.append(k, String(v));
-        });
-
+        const callbackName = 'primeCb_' + Date.now() + '_' + Math.floor(Math.random() * 10000);
+        const query = new URLSearchParams({ ...paramsObj, callback: callbackName }).toString();
         const script = document.createElement('script');
-        script.src = `${WEB_APP_EXEC_URL}?${query.toString()}`;
+        script.src = `${WEB_APP_EXEC_URL}?${query}`;
 
         const timeout = setTimeout(() => {
-          delete window[cbName];
-          script.remove();
-          reject(new Error('Network request timed out.'));
+          delete window[callbackName];
+          if (script.parentNode) script.parentNode.removeChild(script);
+          reject(new Error('Request timed out. Verify your internet connection and Apps Script deployment.'));
         }, 12000);
 
-        window[cbName] = (data) => {
+        window[callbackName] = (data) => {
           clearTimeout(timeout);
-          delete window[cbName];
-          script.remove();
+          delete window[callbackName];
+          if (script.parentNode) script.parentNode.removeChild(script);
           resolve(data);
         };
 
         script.onerror = () => {
           clearTimeout(timeout);
-          delete window[cbName];
-          script.remove();
-          reject(new Error('Failed to reach Google Apps Script.'));
+          delete window[callbackName];
+          if (script.parentNode) script.parentNode.removeChild(script);
+          reject(new Error('Network error communicating with Google Apps Script.'));
         };
 
         document.body.appendChild(script);
       });
     }
 
-    // --- TEACHER PORTAL & PROFILE MANAGEMENT ---
+    // --- TEACHER ACCOUNT MANAGEMENT ---
     function openTeacherAuthModal() {
       document.getElementById('modal-teacher-portal').classList.remove('hidden');
       if (appState.currentTeacher) {
+        populateTeacherDashboard();
         toggleTeacherView('dashboard');
       } else {
         toggleTeacherView('login');
@@ -3964,24 +4276,81 @@
     }
 
     function toggleTeacherView(view) {
-      document.getElementById('teacher-view-login').classList.toggle('hidden', view !== 'login');
-      document.getElementById('teacher-view-register').classList.toggle('hidden', view !== 'register');
-      document.getElementById('teacher-view-dashboard').classList.toggle('hidden', view !== 'dashboard');
-      document.getElementById('teacher-view-edit').classList.toggle('hidden', view !== 'edit');
-
+      ['login', 'register', 'dashboard', 'edit'].forEach(v => {
+        const el = document.getElementById('teacher-view-' + v);
+        if (el) el.classList.toggle('hidden', v !== view);
+      });
       const titles = {
         login: 'Teacher Login',
         register: 'Teacher Registration',
         dashboard: 'Teacher Dashboard',
-        edit: 'Edit Teacher Profile'
+        edit: 'Edit Profile'
       };
       document.getElementById('teacher-modal-title').textContent = titles[view] || 'Teacher Portal';
+    }
 
-      if (view === 'dashboard' && appState.currentTeacher) {
-        document.getElementById('dash-teacher-name').textContent = appState.currentTeacher.fullName;
-        document.getElementById('dash-teacher-code').textContent = appState.currentTeacher.classCode;
-        document.getElementById('dash-teacher-sections').textContent = appState.currentTeacher.sections || 'All Sections';
-        generateCustomStudentLink();
+    async function handleTeacherLogin() {
+      const user = document.getElementById('login-username').value.trim().toUpperCase();
+      const pass = document.getElementById('login-password').value.trim();
+      if (!user || !pass) { await appAlert('Please enter both Username and Password.', 'Missing Credentials'); return; }
+
+      const btn = document.getElementById('btn-login');
+      btn.disabled = true; btn.textContent = 'Authenticating...';
+
+      try {
+        const res = await callAppsScriptApi({ action: 'teacher_login', username: user, password: pass });
+        btn.disabled = false; btn.textContent = 'Login to Account';
+
+        if (res && res.status === 'success') {
+          appState.currentTeacher = res.teacher;
+          safeStorage.setItem(STORAGE_KEYS.TEACHER_PROFILE, JSON.stringify(res.teacher));
+          safeStorage.setItem(STORAGE_KEYS.TEACHER_CRED, pass);
+          setActiveTeacherCode(res.teacher.classCode);
+          updateTeacherNavUI();
+          populateTeacherDashboard();
+          toggleTeacherView('dashboard');
+        } else {
+          await appAlert((res && res.message) || 'Invalid Username or Password.', 'Authentication Failed');
+        }
+      } catch (err) {
+        btn.disabled = false; btn.textContent = 'Login to Account';
+        await appAlert(err.message, 'Connection Error');
+      }
+    }
+
+    async function handleTeacherRegister() {
+      const fullName = document.getElementById('reg-fullname').value.trim();
+      const username = document.getElementById('reg-username').value.trim().toUpperCase();
+      const classCode = (document.getElementById('reg-classcode').value.trim() || username).toUpperCase();
+      const sections = document.getElementById('reg-sections').value.trim();
+      const password = document.getElementById('reg-password').value.trim();
+
+      if (!fullName || !username || !password) { await appAlert('Full Name, Username, and Password are required.', 'Registration Incomplete'); return; }
+
+      const btn = document.getElementById('btn-register');
+      btn.disabled = true; btn.textContent = 'Creating Account...';
+
+      try {
+        const res = await callAppsScriptApi({
+          action: 'teacher_register',
+          fullName, username, classCode, sections, password
+        });
+        btn.disabled = false; btn.textContent = 'Create Account';
+
+        if (res && res.status === 'success') {
+          appState.currentTeacher = res.teacher;
+          safeStorage.setItem(STORAGE_KEYS.TEACHER_PROFILE, JSON.stringify(res.teacher));
+          safeStorage.setItem(STORAGE_KEYS.TEACHER_CRED, password);
+          setActiveTeacherCode(res.teacher.classCode);
+          updateTeacherNavUI();
+          populateTeacherDashboard();
+          toggleTeacherView('dashboard');
+        } else {
+          await appAlert((res && res.message) || 'Registration failed.', 'Registration Error');
+        }
+      } catch (err) {
+        btn.disabled = false; btn.textContent = 'Create Account';
+        await appAlert(err.message, 'Connection Error');
       }
     }
 
@@ -3996,203 +4365,99 @@
     }
 
     async function handleTeacherProfileUpdate() {
+      if (!appState.currentTeacher) return;
       const fullName = document.getElementById('edit-fullname').value.trim();
       const classCode = document.getElementById('edit-classcode').value.trim().toUpperCase();
       const sections = document.getElementById('edit-sections').value.trim();
       const newPassword = document.getElementById('edit-newpassword').value.trim();
       const currentPassword = document.getElementById('edit-curpassword').value.trim();
 
-      if (!fullName || !classCode) {
-        await appAlert('Full Name and Class Code are required.', 'Validation Error');
-        return;
-      }
-      if (!currentPassword) {
-        await appAlert('Please enter your current password to verify changes.', 'Verification Required');
-        return;
-      }
+      if (!fullName || !classCode) { await appAlert('Full Name and Class Code cannot be empty.', 'Validation Error'); return; }
+      if (!currentPassword) { await appAlert('Please verify your current password to save changes.', 'Password Required'); return; }
 
       const btn = document.getElementById('btn-update-profile');
-      btn.disabled = true;
-      btn.textContent = 'Saving...';
+      btn.disabled = true; btn.textContent = 'Saving...';
 
-      callBackendApi('teacher_update', {
-        username: appState.currentTeacher.username,
-        currentPassword,
-        fullName,
-        classCode,
-        sections,
-        newPassword
-      })
-        .then(async res => {
-          btn.disabled = false;
-          btn.textContent = 'Save Changes';
-
-          if (res.status === 'success') {
-            appState.currentTeacher = res.teacher;
-            safeStorage.setItem(STORAGE_KEYS.TEACHER_PROFILE, JSON.stringify(res.teacher));
-            if (newPassword) {
-              safeStorage.setItem(STORAGE_KEYS.TEACHER_CRED, btoa(newPassword));
-            }
-            setActiveTeacherCode(res.teacher.classCode);
-            updateTeacherNavUI();
-            await appAlert('Profile updated successfully!', 'Profile Saved');
-            toggleTeacherView('dashboard');
-          } else {
-            await appAlert(res.message || 'Could not update profile.', 'Update Failed');
-          }
-        })
-        .catch(async err => {
-          btn.disabled = false;
-          btn.textContent = 'Save Changes';
-          await appAlert('Network Error: ' + err.message, 'Connection Error');
+      try {
+        const res = await callAppsScriptApi({
+          action: 'teacher_update',
+          username: appState.currentTeacher.username,
+          currentPassword,
+          fullName,
+          classCode,
+          sections,
+          newPassword
         });
+        btn.disabled = false; btn.textContent = 'Save Changes';
+
+        if (res && res.status === 'success') {
+          appState.currentTeacher = res.teacher;
+          safeStorage.setItem(STORAGE_KEYS.TEACHER_PROFILE, JSON.stringify(res.teacher));
+          if (newPassword) safeStorage.setItem(STORAGE_KEYS.TEACHER_CRED, newPassword);
+          setActiveTeacherCode(res.teacher.classCode);
+          updateTeacherNavUI();
+          populateTeacherDashboard();
+          toggleTeacherView('dashboard');
+          await appAlert('Teacher profile updated successfully.', 'Profile Saved');
+        } else {
+          await appAlert((res && res.message) || 'Profile update failed.', 'Update Failed');
+        }
+      } catch (err) {
+        btn.disabled = false; btn.textContent = 'Save Changes';
+        await appAlert(err.message, 'Connection Error');
+      }
     }
 
     async function handleDeleteTeacherAccount() {
       if (!appState.currentTeacher) return;
-      const confirmed = await appConfirm(
-        `CRITICAL WARNING: Are you sure you want to permanently delete your Teacher Account (${appState.currentTeacher.username}) AND ALL student records linked to class code ${appState.currentTeacher.classCode}? This action cannot be undone.`,
-        'Delete Teacher Account'
-      );
-      if (!confirmed) return;
+      const confirmFirst = await appConfirm(`WARNING: Are you sure you want to permanently delete your teacher account (${appState.currentTeacher.username}) and all student scores associated with Class Code ${appState.currentTeacher.classCode}? This action cannot be undone.`, 'Delete Teacher Account');
+      if (!confirmFirst) return;
 
-      const password = await appPrompt('Enter your password to permanently delete your account:', 'Confirm Deletion', true);
-      if (!password) return;
+      const pwd = await appPrompt('Enter your account password to confirm permanent deletion:', 'Confirm Password', true);
+      if (!pwd) return;
 
-      callBackendApi('teacher_delete', {
-        username: appState.currentTeacher.username,
-        password: password.trim()
-      })
-        .then(async res => {
-          if (res.status === 'success') {
-            await appAlert('Your teacher account and associated records have been permanently deleted.', 'Account Deleted');
-            handleTeacherLogout();
-            closeTeacherAuthModal();
-          } else {
-            await appAlert(res.message || 'Verification failed.', 'Deletion Failed');
-          }
-        })
-        .catch(async err => {
-          await appAlert('Network Error: ' + err.message, 'Connection Error');
+      try {
+        const res = await callAppsScriptApi({
+          action: 'teacher_delete',
+          username: appState.currentTeacher.username,
+          password: pwd
         });
-    }
 
-    async function handleTeacherRegister() {
-      const fullName = document.getElementById('reg-fullname').value.trim();
-      const username = document.getElementById('reg-username').value.trim().toUpperCase();
-      const classCode = document.getElementById('reg-classcode').value.trim().toUpperCase() || username;
-      const sections = document.getElementById('reg-sections').value.trim();
-      const password = document.getElementById('reg-password').value.trim();
-
-      if (!fullName || !username || !password) {
-        await appAlert('Please fill in Full Name, Teacher ID, and Password.', 'Missing Fields');
-        return;
+        if (res && res.status === 'success') {
+          await appAlert('Your teacher account and linked score records have been permanently deleted.', 'Account Deleted');
+          handleTeacherLogout();
+        } else {
+          await appAlert((res && res.message) || 'Failed to delete account. Verify your password.', 'Deletion Failed');
+        }
+      } catch (err) {
+        await appAlert(err.message, 'Connection Error');
       }
-
-      const btn = document.getElementById('btn-register');
-      btn.disabled = true;
-      btn.textContent = 'Creating...';
-
-      callBackendApi('teacher_register', { fullName, username, classCode, sections, password })
-        .then(async res => {
-          btn.disabled = false;
-          btn.textContent = 'Create Account';
-
-          if (res.status === 'success') {
-            appState.currentTeacher = res.teacher;
-            safeStorage.setItem(STORAGE_KEYS.TEACHER_PROFILE, JSON.stringify(res.teacher));
-            safeStorage.setItem(STORAGE_KEYS.TEACHER_CRED, btoa(password));
-            setActiveTeacherCode(res.teacher.classCode);
-            updateTeacherNavUI();
-            toggleTeacherView('dashboard');
-            await appAlert(`Account Created! Class Code: ${res.teacher.classCode}`, 'Welcome');
-          } else {
-            await appAlert(res.message || 'Registration failed.', 'Registration Error');
-          }
-        })
-        .catch(async err => {
-          btn.disabled = false;
-          btn.textContent = 'Create Account';
-          await appAlert('Network Error: ' + err.message, 'Connection Error');
-        });
     }
 
-    async function handleTeacherLogin() {
-      const username = document.getElementById('login-username').value.trim().toUpperCase();
-      const password = document.getElementById('login-password').value.trim();
-
-      if (!username || !password) {
-        await appAlert('Please enter username and password.', 'Missing Credentials');
-        return;
-      }
-
-      const btn = document.getElementById('btn-login');
-      btn.disabled = true;
-      btn.textContent = 'Verifying...';
-
-      callBackendApi('teacher_login', { username, password })
-        .then(async res => {
-          btn.disabled = false;
-          btn.textContent = 'Login to Account';
-
-          if (res.status === 'success') {
-            appState.currentTeacher = res.teacher;
-            safeStorage.setItem(STORAGE_KEYS.TEACHER_PROFILE, JSON.stringify(res.teacher));
-            safeStorage.setItem(STORAGE_KEYS.TEACHER_CRED, btoa(password));
-            setActiveTeacherCode(res.teacher.classCode);
-            updateTeacherNavUI();
-            toggleTeacherView('dashboard');
-            if (appState.activeTab === 'scores') updateScoresViewSecurity();
-          } else {
-            await appAlert(res.message || 'Invalid credentials.', 'Login Failed');
-          }
-        })
-        .catch(async err => {
-          btn.disabled = false;
-          btn.textContent = 'Login to Account';
-          await appAlert('Network Error: ' + err.message, 'Connection Error');
-        });
-    }
-
-    function handleTeacherLogout() {
-      appState.currentTeacher = null;
-      appState.scores = [];
-      safeStorage.removeItem(STORAGE_KEYS.TEACHER_PROFILE);
-      safeStorage.removeItem(STORAGE_KEYS.TEACHER_CRED);
-      updateTeacherNavUI();
-      toggleTeacherView('login');
-      if (appState.activeTab === 'scores') updateScoresViewSecurity();
-    }
-
-    function updateTeacherNavUI() {
-      const label = document.getElementById('nav-teacher-label');
-      if (appState.currentTeacher) {
-        label.textContent = `Prof. ${appState.currentTeacher.username}`;
-      } else {
-        label.textContent = 'Teacher Portal';
-      }
+    function populateTeacherDashboard() {
+      if (!appState.currentTeacher) return;
+      document.getElementById('dash-teacher-name').textContent = appState.currentTeacher.fullName;
+      document.getElementById('dash-teacher-code').textContent = appState.currentTeacher.classCode;
+      document.getElementById('dash-teacher-sections').textContent = appState.currentTeacher.sections || 'All Sections';
+      generateCustomStudentLink();
     }
 
     function generateCustomStudentLink() {
       if (!appState.currentTeacher) return;
-      const baseUrl = window.location.href.split('?')[0];
       const baseCode = appState.currentTeacher.classCode;
       const sec = document.getElementById('gen-section-subcode').value.trim().toUpperCase();
-
-      const url = new URL(baseUrl);
-      url.searchParams.set('teacher', baseCode);
-      if (sec) url.searchParams.set('sec', sec);
-
-      document.getElementById('display-student-link').value = url.toString();
+      const baseUrl = window.location.href.split('?')[0];
+      const url = sec ? `${baseUrl}?teacher=${encodeURIComponent(baseCode)}&sec=${encodeURIComponent(sec)}` : `${baseUrl}?teacher=${encodeURIComponent(baseCode)}`;
+      document.getElementById('display-student-link').value = url;
     }
 
     function copyGeneratedLink() {
       const input = document.getElementById('display-student-link');
       input.select();
-      navigator.clipboard?.writeText(input.value);
+      document.execCommand('copy');
       const btn = document.getElementById('btn-copy-link');
       btn.textContent = 'Copied!';
-      setTimeout(() => btn.textContent = 'Copy', 2000);
+      setTimeout(() => { btn.textContent = 'Copy'; }, 2000);
     }
 
     function viewTeacherScores() {
@@ -4200,228 +4465,250 @@
       switchTab('scores');
     }
 
-    // --- STUDENT SUBMISSION WITH QUESTION DETAILS ---
-    async function triggerAutoSaveSubmission() {
-      const nameInput = document.getElementById('student-name-input');
-      const secInput = document.getElementById('student-section-input');
-      const codeInput = document.getElementById('student-code-input');
+    function handleTeacherLogout() {
+      appState.currentTeacher = null;
+      appState.scores = [];
+      safeStorage.removeItem(STORAGE_KEYS.TEACHER_PROFILE);
+      safeStorage.removeItem(STORAGE_KEYS.TEACHER_CRED);
+      clearActiveTeacherCode();
+      updateTeacherNavUI();
+      closeTeacherAuthModal();
+      if (appState.activeTab === 'scores') updateScoresViewSecurity();
+    }
 
-      const studentName = nameInput.value.trim();
+    function updateTeacherNavUI() {
+      const label = document.getElementById('nav-teacher-label');
+      if (appState.currentTeacher) {
+        label.textContent = appState.currentTeacher.username;
+      } else {
+        label.textContent = 'Teacher Portal';
+      }
+    }
+
+    function setActiveTeacherCode(code) {
+      const clean = String(code || '').trim().toUpperCase();
+      appState.activeClassCode = clean;
+      if (clean) {
+        safeStorage.setItem(STORAGE_KEYS.ACTIVE_CODE, clean);
+        document.getElementById('banner-code-display').textContent = clean;
+        document.getElementById('classroom-banner').classList.remove('hidden');
+        document.getElementById('student-code-input').value = clean;
+      }
+    }
+
+    function clearActiveTeacherCode() {
+      appState.activeClassCode = '';
+      safeStorage.removeItem(STORAGE_KEYS.ACTIVE_CODE);
+      document.getElementById('classroom-banner').classList.add('hidden');
+      document.getElementById('student-code-input').value = '';
+    }
+
+    // --- SCORE SUBMISSION & REGISTRY MANAGEMENT ---
+    async function triggerAutoSaveSubmission() {
+      const studentName = document.getElementById('student-name-input').value.trim();
       if (!studentName) {
-        await appAlert('Please enter your Full Name before generating your certificate.', 'Name Required');
-        nameInput.focus();
+        await appAlert('Please enter your Student Full Name before viewing the Certificate.', 'Student Name Required');
+        document.getElementById('student-name-input').focus();
         return;
       }
 
-      const studentSection = secInput.value.trim() || 'General';
-      const classCode = (codeInput.value.trim() || appState.activeClassCode || 'GENERAL').toUpperCase();
+      const studentSection = document.getElementById('student-section-input').value.trim() || 'General';
+      const classCode = (document.getElementById('student-code-input').value.trim() || appState.activeClassCode || 'GENERAL').toUpperCase();
 
       safeStorage.setItem(STORAGE_KEYS.SAVED_STUDENT_NAME, studentName);
       safeStorage.setItem(STORAGE_KEYS.SAVED_STUDENT_SEC, studentSection);
+      if (classCode !== 'GENERAL') setActiveTeacherCode(classCode);
 
       const total = appState.quiz.questions.length;
       const score = appState.quiz.score;
       const pct = Math.round((score / total) * 100);
-      const mastery = getMasteryRating(pct);
-
-      const questionDetails = JSON.stringify(
-        appState.quiz.questions.map(q => ({
-          q: q.display,
-          u: q.userResponse || 'Skipped',
-          a: q.answer,
-          c: !!q.wasCorrect
-        }))
-      );
-
-      let configSummary = '';
-      if (appState.selectedDomain.id === 'worded') {
-        const conceptTitle = appState.config.wordedConcept === 'all' ? 'All Concepts' : appState.config.wordedConcept.toUpperCase();
-        configSummary = `${appState.config.wordedDifficulty.toUpperCase()}, ${appState.config.wordedFormat.toUpperCase()}, ${conceptTitle} (${appState.config.wordedSubcategory})`;
-      } else if (appState.selectedDomain.id === 'fractions') {
-        configSummary = `${appState.config.fractionType}, ${appState.config.fracNumDigits}N/${appState.config.fracDenDigits}D, Denom ${appState.config.fracDenMin}-${appState.config.fracDenMax}`;
-      } else {
-        configSummary = `${appState.config.digits}-Digit, ${appState.config.terms} Terms`;
-      }
+      const mastery = pct >= 90 ? 'Mastery' : (pct >= 75 ? 'Proficient' : (pct >= 50 ? 'Developing' : 'Beginning'));
 
       const record = {
         timestamp: new Date().toISOString(),
-        studentName,
-        studentSection,
-        classCode,
+        studentName: studentName,
+        studentSection: studentSection,
+        classCode: classCode,
         categoryTitle: appState.selectedDomain.title,
-        submode: `${total} Items`,
-        configDetails: configSummary,
-        score,
-        total,
+        submode: appState.config.numberField !== 'none' ? `Table ${appState.config.numberField}` : `${appState.config.digits}-Digit`,
+        configDetails: `Ops: ${appState.config.operations.join(',')} | Terms: ${appState.config.terms}`,
+        score: score,
+        total: total,
         percentage: pct,
-        mastery,
-        questionDetails
+        mastery: mastery,
+        questionDetails: JSON.stringify(appState.quiz.sessionLogs || [])
       };
       
-      // Save locally so offline or unlogged users can view their local records
+      // Save locally first so offline users have a record
       let localList = [];
-      try {
-        const existingLocal = safeStorage.getItem('PRIME_LOCAL_SCORES');
-        if (existingLocal) localList = JSON.parse(existingLocal);
-      } catch (e) {}
+      try { localList = JSON.parse(safeStorage.getItem('PRIME_LOCAL_SCORES') || '[]'); } catch(e) {}
       localList.unshift(record);
+      if (localList.length > 50) localList.pop();
       safeStorage.setItem('PRIME_LOCAL_SCORES', JSON.stringify(localList));
 
+      const syncStatus = document.getElementById('results-sync-status');
+      syncStatus.innerHTML = `<i class="fa-solid fa-spinner fa-spin text-amber-600"></i> <span>Recording to gradebook...</span>`;
+
+      try {
+        const res = await callAppsScriptApi({ action: 'log', ...record });
+        if (res && res.status === 'success') {
+          syncStatus.innerHTML = `<i class="fa-solid fa-circle-check text-emerald-600"></i> <span class="text-emerald-800 font-semibold">Saved to Teacher Registry!</span>`;
+        } else {
+          syncStatus.innerHTML = `<i class="fa-solid fa-triangle-exclamation text-amber-600"></i> <span>Saved locally (Cloud sync pending).</span>`;
+        }
+      } catch (e) {
+        syncStatus.innerHTML = `<i class="fa-solid fa-wifi text-slate-400"></i> <span>Offline mode: Certificate ready & saved locally.</span>`;
+      }
+
       openCertificateModal(record);
-
-      const syncEl = document.getElementById('results-sync-status');
-      syncEl.innerHTML = `<i class="fa-solid fa-spinner fa-spin text-amber-600"></i> <span>Recording score to Google Sheets...</span>`;
-
-      callBackendApi('log', record)
-        .then(res => {
-          if (res && res.status === 'success') {
-            syncEl.innerHTML = `<i class="fa-solid fa-cloud-arrow-up text-emerald-600"></i> <span class="text-emerald-700 font-bold">Recorded under Code: ${classCode}</span>`;
-          } else {
-            syncEl.innerHTML = `<i class="fa-solid fa-triangle-exclamation text-amber-600"></i> <span class="text-amber-800">Saved locally (Cloud message: ${res?.message || 'Error'})</span>`;
-          }
-        })
-        .catch(() => {
-          syncEl.innerHTML = `<i class="fa-solid fa-wifi text-slate-400"></i> <span class="text-slate-600">Saved locally (Offline).</span>`;
-        });
     }
 
-    function openCertificateModal(record) {
-      document.getElementById('cert-student-name').textContent = record.studentName;
-      document.getElementById('cert-student-section').textContent = record.studentSection;
-      document.getElementById('cert-category').textContent = record.categoryTitle;
-      document.getElementById('cert-details').textContent = record.configDetails;
-      document.getElementById('cert-score').textContent = `${record.score}/${record.total}`;
-      document.getElementById('cert-accuracy').textContent = `${record.percentage}%`;
-      document.getElementById('cert-rating').textContent = record.mastery;
-      document.getElementById('cert-code').textContent = record.classCode;
-      document.getElementById('cert-date').textContent = new Date(record.timestamp).toLocaleDateString();
-      document.getElementById('modal-certificate').classList.remove('hidden');
-    }
-
-    function closeCertificateModal() {
-      document.getElementById('modal-certificate').classList.add('hidden');
-    }
-
-    // --- AUTHENTICATED TEACHER SCORE REGISTRY ---
-    function pullScoresFromCloud() {
+    async function pullScoresFromCloud() {
       if (!appState.currentTeacher) return;
-
       const spinner = document.getElementById('sync-spinner');
-      spinner?.classList.add('fa-spin');
+      if (spinner) spinner.classList.add('fa-spin');
 
-      const encodedPass = safeStorage.getItem(STORAGE_KEYS.TEACHER_CRED) || '';
-      const password = atob(encodedPass);
-
-      callBackendApi('fetch', {
-        username: appState.currentTeacher.username,
-        password: password
-      })
-        .then(res => {
-          spinner?.classList.remove('fa-spin');
-          if (res && res.status === 'success') {
-            appState.scores = res.records || [];
-            renderScoresTable();
-          } else if (res && res.status === 'unauthorized') {
-            handleTeacherLogout();
-          }
-        })
-        .catch(() => {
-          spinner?.classList.remove('fa-spin');
+      try {
+        const pwd = safeStorage.getItem(STORAGE_KEYS.TEACHER_CRED) || '';
+        const res = await callAppsScriptApi({
+          action: 'fetch',
+          username: appState.currentTeacher.username,
+          password: pwd,
+          classCode: appState.currentTeacher.classCode
         });
+        if (spinner) spinner.classList.remove('fa-spin');
+
+        if (res && res.status === 'success') {
+          appState.scores = res.records || [];
+          renderScoresTable();
+        }
+      } catch (err) {
+        if (spinner) spinner.classList.remove('fa-spin');
+        console.error('Fetch scores error:', err);
+      }
     }
 
     function renderScoresTable() {
       const tbody = document.getElementById('scores-table-body');
-      const filterText = (document.getElementById('filter-classcode')?.value || '').trim().toUpperCase();
+      const filterText = (document.getElementById('filter-classcode').value || '').trim().toLowerCase();
 
       const filtered = appState.scores.filter(r => {
         if (!filterText) return true;
-        return (r.studentName || '').toUpperCase().includes(filterText) ||
-               (r.studentSection || '').toUpperCase().includes(filterText) ||
-               (r.classCode || '').toUpperCase().includes(filterText);
+        return String(r.studentName || '').toLowerCase().includes(filterText) ||
+               String(r.studentSection || '').toLowerCase().includes(filterText) ||
+               String(r.classCode || '').toLowerCase().includes(filterText);
       });
 
       if (filtered.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="9" class="py-8 text-center text-slate-500 text-xs">No student submissions found.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="9" class="py-6 text-center text-slate-500 text-xs">No matching student records found.</td></tr>`;
         return;
       }
 
       tbody.innerHTML = filtered.map((r, idx) => {
-        const dStr = r.timestamp ? new Date(r.timestamp).toLocaleDateString() : '—';
-        const pctColor = r.percentage >= 75 ? 'text-emerald-700' : (r.percentage >= 50 ? 'text-amber-700' : 'text-red-700');
+        const dateStr = r.timestamp ? new Date(r.timestamp).toLocaleDateString() : '—';
+        const pctColor = r.percentage >= 75 ? 'text-emerald-700 font-bold' : (r.percentage >= 50 ? 'text-amber-700 font-bold' : 'text-red-600 font-bold');
         const originalIdx = appState.scores.indexOf(r);
         
-        const deleteBtnHtml = appState.currentTeacher ? `
-            <button onclick="deleteStudentRecord(${originalIdx})" class="px-2 py-1 rounded bg-red-50 hover:bg-red-100 text-red-700 border border-red-300 text-[10px] font-bold flex items-center gap-1 transition" title="Delete Student Record">
-              <i class="fa-solid fa-trash-can"></i>
-              <span>Delete</span>
-            </button>` : '';
-
+        const actionsHtml = appState.currentTeacher ? `
+            <div class="flex items-center justify-center gap-1.5">
+              <button onclick="openReviewModal(${originalIdx})" class="px-2 py-1 rounded bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-[10px] font-bold flex items-center gap-1 transition shadow-sm" title="Review Student Questions">
+                <i class="fa-solid fa-magnifying-glass"></i>
+                <span>Review</span>
+              </button>
+              <button onclick="handleDeleteScoreRecord(${originalIdx})" class="px-2 py-1 rounded bg-red-100 hover:bg-red-200 text-red-800 border border-red-300 text-[10px] font-bold flex items-center gap-1 transition shadow-sm" title="Delete Student Record">
+                <i class="fa-solid fa-trash-can"></i>
+              </button>
+            </div>
+        ` : `
+            <div class="flex items-center justify-center">
+              <button onclick="openReviewModal(${originalIdx})" class="px-2 py-1 rounded bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-[10px] font-bold flex items-center gap-1 transition shadow-sm">
+                <i class="fa-solid fa-magnifying-glass"></i>
+                <span>Review</span>
+              </button>
+            </div>
+        `;
+        
         return `
           <tr class="hover:bg-amber-50/70 transition">
-            <td class="py-2.5 px-3 text-slate-500 font-mono text-[11px]">${dStr}</td>
-            <td class="py-2.5 px-3 font-bold text-slate-900">${escapeHtml(r.studentName)}</td>
-            <td class="py-2.5 px-3 text-slate-600">${escapeHtml(r.studentSection)}</td>
-            <td class="py-2.5 px-3 text-center"><span class="px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 border border-amber-300 font-mono font-bold text-[10px]">${escapeHtml(r.classCode)}</span></td>
-            <td class="py-2.5 px-3 text-slate-700 font-medium">${escapeHtml(r.categoryTitle)}</td>
-            <td class="py-2.5 px-3 text-center font-mono font-bold text-slate-800">${r.score}/${r.total}</td>
-            <td class="py-2.5 px-3 text-center font-mono font-bold ${pctColor}">${r.percentage}%</td>
-            <td class="py-2.5 px-3 text-center font-bold text-amber-800 text-[11px]">${escapeHtml(r.mastery)}</td>
-            <td class="py-2.5 px-3 text-center">
-              <div class="flex items-center justify-center gap-1.5">
-                <button onclick="openReviewModal(${originalIdx})" class="px-2 py-1 rounded bg-amber-100 hover:bg-amber-200 text-amber-900 border border-amber-300 text-[10px] font-bold flex items-center gap-1 transition" title="Review Student Answers">
-                  <i class="fa-solid fa-magnifying-glass"></i>
-                  <span>Review</span>
-                </button>
-                ${deleteBtnHtml}
-              </div>
-            </td>
+            <td class="py-2 px-3 text-slate-500">${dateStr}</td>
+            <td class="py-2 px-3 font-bold text-slate-900">${escapeHtml(r.studentName)}</td>
+            <td class="py-2 px-3 text-slate-600">${escapeHtml(r.studentSection)}</td>
+            <td class="py-2 px-3 text-center font-mono text-amber-800 font-bold">${escapeHtml(r.classCode)}</td>
+            <td class="py-2 px-3 text-slate-700">${escapeHtml(r.categoryTitle)}</td>
+            <td class="py-2 px-3 text-center font-mono font-bold text-slate-900">${r.score}/${r.total}</td>
+            <td class="py-2 px-3 text-center font-mono ${pctColor}">${r.percentage}%</td>
+            <td class="py-2 px-3 text-center text-[10px] font-bold text-amber-900">${escapeHtml(r.mastery)}</td>
+            <td class="py-2 px-3 text-center">${actionsHtml}</td>
           </tr>
         `;
       }).join('');
     }
 
-    // --- STUDENT QUESTION REVIEW MODAL ---
-    function openReviewModal(recordIndex) {
-      const record = appState.scores[recordIndex];
+    async function handleDeleteScoreRecord(index) {
+      const record = appState.scores[index];
+      if (!record || !appState.currentTeacher) return;
+
+      const ok = await appConfirm(`Delete score record for "${record.studentName}" (${record.categoryTitle}: ${record.score}/${record.total})?`, 'Delete Record');
+      if (!ok) return;
+
+      try {
+        const pwd = safeStorage.getItem(STORAGE_KEYS.TEACHER_CRED) || '';
+        const res = await callAppsScriptApi({
+          action: 'delete_score',
+          username: appState.currentTeacher.username,
+          password: pwd,
+          studentName: record.studentName,
+          timestamp: record.timestamp
+        });
+
+        if (res && res.status === 'success') {
+          appState.scores.splice(index, 1);
+          renderScoresTable();
+        } else {
+          await appAlert((res && res.message) || 'Failed to delete student record.', 'Deletion Error');
+        }
+      } catch (err) {
+        await appAlert(err.message, 'Connection Error');
+      }
+    }
+
+    function openReviewModal(index) {
+      const record = appState.scores[index];
       if (!record) return;
 
       document.getElementById('review-student-title').textContent = `${record.studentName} (${record.studentSection})`;
-      document.getElementById('review-domain-text').textContent = record.categoryTitle;
+      document.getElementById('review-domain-text').textContent = `${record.categoryTitle} (${record.submode})`;
       document.getElementById('review-score-text').textContent = `${record.score}/${record.total} (${record.percentage}%)`;
 
       const container = document.getElementById('review-items-container');
-      let items = [];
+      let logs = [];
       try {
-        items = JSON.parse(record.questionDetails || '[]');
+        logs = JSON.parse(record.questionDetails || '[]');
       } catch (e) {
-        items = [];
+        logs = [];
       }
 
-      if (!items || items.length === 0) {
-        container.innerHTML = `<div class="p-4 text-center text-slate-500 text-xs">Detailed question breakdown is not available for this older submission.</div>`;
+      if (!Array.isArray(logs) || logs.length === 0) {
+        container.innerHTML = `<div class="p-4 text-center text-xs text-slate-500 bg-slate-50 rounded-xl border border-slate-200">Detailed question logs were not recorded for this legacy entry.</div>`;
       } else {
-        container.innerHTML = items.map((item, i) => {
-          const isOk = item.c;
-          const borderClass = isOk ? 'border-emerald-300 bg-emerald-50/70' : 'border-red-300 bg-red-50/70';
-          const badgeHtml = isOk
-            ? `<span class="text-emerald-700 font-bold text-[10px]"><i class="fa-solid fa-circle-check mr-1"></i>Correct</span>`
-            : `<span class="text-red-700 font-bold text-[10px]"><i class="fa-solid fa-circle-xmark mr-1"></i>Incorrect</span>`;
-
-          return `
-            <div class="p-2.5 rounded-xl border ${borderClass} space-y-1 text-xs shadow-sm">
-              <div class="flex justify-between items-center">
-                <span class="font-bold text-slate-500 font-mono">Q${i + 1}</span>
-                ${badgeHtml}
-              </div>
-              <div class="font-mono text-sm font-black text-slate-900 whitespace-pre-line">${escapeHtml(item.q)}</div>
-              <div class="grid grid-cols-2 gap-2 text-[11px] pt-1 border-t border-slate-200/80">
-                <div><span class="text-slate-500">Student Answer:</span> <strong class="font-mono ${isOk ? 'text-emerald-800' : 'text-red-700'}">${escapeHtml(item.u)}</strong></div>
-                <div><span class="text-slate-500">Expected Answer:</span> <strong class="font-mono text-amber-800">${escapeHtml(item.a)}</strong></div>
+        container.innerHTML = logs.map(item => `
+          <div class="p-3 rounded-xl border ${item.isCorrect ? 'bg-emerald-50/90 border-emerald-300' : 'bg-red-50/90 border-red-300'} flex items-center justify-between gap-2 shadow-sm">
+            <div class="space-y-0.5">
+              <div class="text-[10px] font-bold uppercase ${item.isCorrect ? 'text-emerald-700' : 'text-red-700'}">Question ${item.qNum}</div>
+              <div class="font-mono text-xs sm:text-sm font-black text-slate-900">${escapeHtml(item.question)}</div>
+              <div class="text-[11px] text-slate-600">
+                Student Answer: <strong class="font-mono ${item.isCorrect ? 'text-emerald-800' : 'text-red-700'}">${escapeHtml(item.userAns)}</strong>
+                ${!item.isCorrect ? ` | Expected: <strong class="font-mono text-emerald-800">${escapeHtml(item.correctAns)}</strong>` : ''}
               </div>
             </div>
-          `;
-        }).join('');
+            <div class="shrink-0">
+              ${item.isCorrect
+                ? `<span class="w-7 h-7 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-300 flex items-center justify-center text-xs"><i class="fa-solid fa-check"></i></span>`
+                : `<span class="w-7 h-7 rounded-full bg-red-100 text-red-700 border border-red-300 flex items-center justify-center text-xs"><i class="fa-solid fa-xmark"></i></span>`
+              }
+            </div>
+          </div>
+        `).join('');
       }
 
       document.getElementById('modal-review-session').classList.remove('hidden');
@@ -4431,66 +4718,53 @@
       document.getElementById('modal-review-session').classList.add('hidden');
     }
 
-    // --- DELETE STUDENT SUBMISSION ---
-    async function deleteStudentRecord(recordIndex) {
-      if (!appState.currentTeacher) return;
-      const record = appState.scores[recordIndex];
-      if (!record) return;
+    async function exportScoresToCSV() {
+      if (appState.scores.length === 0) { await appAlert('No records available to export.', 'Export Empty'); return; }
+      const headers = ['Timestamp', 'StudentName', 'Section', 'ClassCode', 'Category', 'Submode', 'Score', 'Total', 'Percentage', 'Mastery'];
+      const rows = appState.scores.map(r => [r.timestamp, r.studentName, r.studentSection, r.classCode, r.categoryTitle, r.submode, r.score, r.total, r.percentage, r.mastery]);
+      const csvContent = [headers.join(','), ...rows.map(row => row.map(v => `"${String(v).replace(/"/g, '""')}"`).join(','))].join('\n');
 
-      const confirmed = await appConfirm(
-        `Delete submission for ${record.studentName} (${record.categoryTitle}, ${record.score}/${record.total})? This action cannot be undone.`,
-        'Delete Student Record'
-      );
-      if (!confirmed) return;
-
-      const encodedPass = safeStorage.getItem(STORAGE_KEYS.TEACHER_CRED) || '';
-      const password = atob(encodedPass);
-
-      callBackendApi('delete_score', {
-        username: appState.currentTeacher.username,
-        password: password,
-        studentName: record.studentName,
-        timestamp: record.timestamp
-      })
-        .then(async res => {
-          if (res && res.status === 'success') {
-            appState.scores.splice(recordIndex, 1);
-            renderScoresTable();
-          } else {
-            await appAlert(res.message || 'Could not delete record.', 'Delete Failed');
-          }
-        })
-        .catch(async err => {
-          await appAlert('Network Error: ' + err.message, 'Connection Error');
-        });
+      const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `PROJECT_PRIME_Grades_${appState.currentTeacher ? appState.currentTeacher.classCode : 'Export'}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
     }
 
-    async function exportScoresToCSV() {
-      if (appState.scores.length === 0) {
-        await appAlert('No records to export.', 'Export Empty');
-        return;
-      }
-      const headers = ['Timestamp', 'Student Name', 'Section', 'Class Code', 'Category', 'Score', 'Total', 'Percentage', 'Mastery'];
-      const rows = appState.scores.map(r => [r.timestamp, r.studentName, r.studentSection, r.classCode, r.categoryTitle, r.score, r.total, r.percentage + '%', r.mastery].map(v => `"${String(v || '').replace(/"/g, '""')}"`).join(','));
-      const csv = [headers.join(','), ...rows].join('\n');
-      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a'); a.href = url; a.download = `PRIME_Grades_${appState.currentTeacher?.classCode || 'Export'}.csv`; a.click();
+    function openCertificateModal(record) {
+      document.getElementById('cert-student-name').textContent = record.studentName;
+      document.getElementById('cert-student-section').textContent = record.studentSection;
+      document.getElementById('cert-category').textContent = record.categoryTitle;
+      document.getElementById('cert-details').textContent = record.submode;
+      document.getElementById('cert-score').textContent = `${record.score}/${record.total}`;
+      document.getElementById('cert-accuracy').textContent = `${record.percentage}%`;
+      document.getElementById('cert-rating').textContent = record.mastery;
+      document.getElementById('cert-code').textContent = record.classCode;
+      document.getElementById('cert-date').textContent = new Date().toLocaleDateString();
+      document.getElementById('modal-certificate').classList.remove('hidden');
+    }
+
+    function closeCertificateModal() {
+      document.getElementById('modal-certificate').classList.add('hidden');
     }
 
     function renderGuides() {
       const container = document.getElementById('guides-container');
       if (!container) return;
       container.innerHTML = STUDY_GUIDES.map(g => `
-        <div class="light-glass p-4 rounded-2xl border border-amber-200 space-y-2">
-          <h3 class="text-sm font-bold text-amber-800">${g.title}</h3>
-          <ul class="space-y-1 text-xs text-slate-700 list-disc list-inside">${g.rules.map(r => `<li>${r}</li>`).join('')}</ul>
+        <div class="light-glass p-4 rounded-2xl space-y-1.5 border border-amber-200">
+          <h3 class="text-sm font-bold text-amber-800 font-serif">${g.title}</h3>
+          <ul class="space-y-1 text-xs text-slate-700 list-disc pl-4">
+            ${g.rules.map(rule => `<li>${rule}</li>`).join('')}
+          </ul>
         </div>
       `).join('');
     }
 
     function escapeHtml(str) {
-      return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+      return String(str || '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
     }
   </script>
 </body>
